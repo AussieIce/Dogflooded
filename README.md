@@ -1,18 +1,29 @@
 # Dogflooded (Vibe Overdrive)
 
+[![Tests](https://github.com/AussieIce/Dogflooded/actions/workflows/test.yml/badge.svg)](https://github.com/AussieIce/Dogflooded/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.8+](https://img.shields.io/badge/Python-3.8%2B%20stdlib%20only-green.svg)](#requirements)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-green.svg)](#requirements)
 [![MCP Compatible](https://img.shields.io/badge/MCP-JSON--RPC%202.0-purple.svg)](#quickstart)
 
-Local, **zero-dependency** MCP server and Python/Node code-intelligence toolkit that cuts AI coding token usage via AST mapping, surgical symbol slicing, dry-run codemods, atomic multi-file edits, and verification gates.
+Local, **zero-dependency** MCP server and Python/Node code-intelligence toolkit that cuts AI coding round-trips and read-token bloat via AST mapping, surgical symbol slicing, and rollbackable multi-file edits.
 
 Works with **Antigravity**, **Claude Code**, **Claude Desktop**, **OpenAI Codex CLI**, and **Cursor**.
 
 ---
 
-## Real Output Example
+## Realistic Benchmark (Not a Full-Repo Strawman)
 
-Pulling one function (`_resolve_scripts_dir`) out of the 1,470-line `vibe_mcp_server.py` instead of reading the whole file:
+**Task:** Locate and inspect `cmd_undo` and `_restore_from_snapshot_data` across `scripts/vibe_apply.py` and `scripts/vibe_codemod.py` (2,274 lines total in this repo).
+
+| Approach | Tool Calls | Context Tokens | vs. Full Files | vs. Careful Partial Reads |
+| :--- | ---: | ---: | ---: | ---: |
+| Reading both files in full | 2 | 22,192 | baseline | — |
+| Careful agent (`grep` + 3 manual line-range reads, 205 lines) | 4 | 1,946 | -91.2% | baseline |
+| **Dogflooded** (`search --defs` + 1 multi-symbol `slice`) | **2** | **1,754** | **-92.1%** | **-9.9% & 2× fewer round-trips** |
+
+> **What this actually saves:** Against a naive agent that reads whole files, savings are large (~80–95%). Against a careful agent already using grep, partial reads, and prompt caching, the main win is **fewer tool round-trips** and **exact AST boundaries** (no guessing line ranges or re-reading truncated chunks).
+
+### Real Output Example
 
 ```console
 $ python scripts/vibe.py slice vibe_mcp_server.py::_resolve_scripts_dir --raw-unredacted --no-telemetry
@@ -43,55 +54,39 @@ $ python scripts/vibe.py slice vibe_mcp_server.py::_resolve_scripts_dir --raw-un
 [vibe: ~262 tok vs ~16,124 raw | -98.4% | 1 file(s)]
 ```
 
-Running AST sharding & modeled cost routing on this repo with the Claude provider preset (`--provider claude`):
-
-```console
-$ python scripts/vibe.py split experiment . --provider claude --no-telemetry
-
-# VIBE SPLIT EXPERIMENT: dogflooded (43 files | 304,885 raw tok | 382 AST shards)
-Workload: multi-file feature (15,244 sliced work tok + 6,000 out tok) | Frontier=$15.00/$75.00/1M
-Repo Shards: local:20sh(7.1% @$0.00/$0.00) | haiku:70sh(14.1% @$0.80/$4.00) | sonnet:95sh(16.3% @$3.00/$15.00) | opus:197sh(62.5% @$15.00/$75.00)
-BPE Wire Compact (vibe_map): ~1,807 -> ~1,691 tok (-6.4% extra | 1 path alias)
-Output Split (C): local=429t | haiku=844t | sonnet=977t | opus=3,750t (skel=300)
-
-| Strategy | In Tok | Out Tok | Blended In $/1M | Blended Out $/1M | Total Cost | vs A (Monolithic) |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| A. Monolithic Frontier (raw) | 304,885 | 6,000 | $15.00 | $75.00 | $5.02 | 1.00x (baseline) |
-| B. Compressed Frontier (v5) | 17,051 | 6,000 | $15.00 | $75.00 | $0.706 | 7.1x (-86.0%) |
-| C. Token-Split Hybrid (v6) | 16,935 | 6,000 | $10.48 | $49.88 | $0.477 | 10.5x (-90.5%) |
-
-Verdict (modeled estimate, not live API billing): v6 Hybrid est. 10.5x vs Monolithic (-90.5%) and 1.5x vs v5 Compressed (-32.5%) via $10.48/1M in & $49.88/1M out blended rates.
-```
-
-> **Honest note on numbers:** The `raw` baseline compares against reading files in full (an upper bound). On real coding sessions — once you include fixed system prompts and conversation history — expect roughly **50–90% fewer file-read tokens** (around **5x–15x** lower read-heavy session spend), not magic 99.9% savings.
-
 ---
 
-## What It Provides
+## Core Tools vs. Optional Utilities
 
-6 native MCP tools (`vibe_mcp_server.py`) backed by 24 local scripts:
+The MCP server (`vibe_mcp_server.py`) exposes **6 tools** — 4 core code-intelligence/edit tools and 2 optional utilities:
 
+### Core Engine
 | Tool | Purpose |
 | :--- | :--- |
-| `vibe_orient` | AST symbol map, ranked context pack, call-graph trace, circular imports, hotspots, and heuristic CWE audit |
-| `vibe_slice` | Surgical symbol/line-range extraction and definition-first search (supports `raw_unredacted=true` for verbatim edit targets) |
-| `vibe_edit_and_ship` | Atomic multi-file edits with rollback/undo and dry-run-by-default codemods (`rename`, `strip-debug`, `replace`) |
-| `vibe_generate` | Deterministic WCAG design tokens, project blueprints, and AST-derived test stubs |
-| `vibe_run` | Timeout-protected (`120s` default) compressed command runner and localhost-only HTTP smoke prober |
-| `vibe_ship` | Verification gate, Git or Git-free semantic diff, token meter, session handoff, AST token-splitting (`--provider gemini\|claude\|openai`), and Reflexion memory |
+| `vibe_orient` | AST symbol map, ranked context pack, call-graph trace, circular imports, hotspots, and heuristic audit |
+| `vibe_slice` | Surgical multi-symbol / line-range extractor and definition-first search (`raw_unredacted=true` for verbatim edit targets) |
+| `vibe_edit_and_ship` | Atomic multi-file apply/undo and dry-run-by-default codemods (`rename`, `strip-debug`, `replace`) |
+| `vibe_ship` | Verification gate, Git or Git-free semantic diff, token meter, session handoff, and AST sharding (`--provider gemini\|claude\|openai`) |
 
-### Safety Defaults
-- Codemods **preview (dry-run) by default** unless `apply=true` is explicitly passed.
-- `vibe_run` kills timed-out command trees (`120s` default) and never inherits MCP stdin.
-- `vibe_probe` restricts requests and redirects to loopback/private hosts unless `--allow-remote` is passed.
-- `rules/AGENTS.md` keeps shell commands and file edits on your host agent's built-in approval/sandbox tools.
+### Optional Utilities
+| Tool | Purpose |
+| :--- | :--- |
+| `vibe_run` | Timeout-protected (`120s` default) compressed command runner and localhost-only HTTP smoke prober |
+| `vibe_generate` | Deterministic WCAG design tokens, project blueprints, and AST-derived test stubs |
+
+### Safety Defaults & Known Limits
+- **Dry-run codemods:** `rename`, `strip-debug`, and `replace` preview by default unless `apply=true` is explicitly passed.
+- **Process safety:** `vibe_run` kills timed-out process trees (`120s` default) and never inherits MCP stdin.
+- **Localhost probe guard:** `vibe_probe` blocks non-local hosts and remote redirects unless `--allow-remote` is passed.
+- **Host approval preserved:** `rules/AGENTS.md` keeps shell commands and file edits on your host agent's built-in approval/sandbox tools.
+- **Honest limits:** The CWE audit and secret/injection scrubbers are regex heuristics (not full taint/dataflow analysis), and `vibe_mcp_server.py` handles requests synchronously.
 
 ---
 
 ## Requirements
 
-- **Python 3.8+** (standard library only — zero `pip` dependencies)
-- **Node.js** *(optional)* — enables native TypeScript/JavaScript AST parsing via `scripts/vibe_ts_ast.mjs`
+- **Python 3.10+** (standard library only — zero `pip` dependencies; tested in CI on Python 3.10 & 3.12 on Linux and Windows)
+- **Node.js 18+** *(optional)* — enables native TypeScript/JavaScript AST parsing via `scripts/vibe_ts_ast.mjs`
 
 ---
 

@@ -1,0 +1,67 @@
+{
+  "vibe-overdrive-session": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python ~/.gemini/config/skills/vibe-overdrive/scripts/vibe_hook.py --event session-start",
+        "timeout": 5
+      }
+    ]
+  },
+  "vibe-overdrive-autowrap": {
+    "enabled": false,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ~/.gemini/config/skills/vibe-overdrive/scripts/vibe_hook.py --event pre-tool --auto-wrap",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "vibe-overdrive-danger-guard": {
+    "enabled": false,
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ~/.gemini/config/skills/vibe-overdrive/scripts/vibe_hook.py --event pre-tool --guard-danger",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "vibe-overdrive-read-guard": {
+    "enabled": false,
+    "PreToolUse": [
+      {
+        "matcher": "read_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python ~/.gemini/config/skills/vibe-overdrive/scripts/vibe_hook.py --event pre-read --enforce-slice --max-lines 250",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "vibe-overdrive-stop-gate": {
+    "enabled": false,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python ~/.gemini/config/skills/vibe-overdrive/scripts/vibe_hook.py --event stop-gate",
+        "timeout": 15
+      }
+    ]
+  }
+}

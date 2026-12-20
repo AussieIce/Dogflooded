@@ -1,0 +1,4 @@
+{
+  "name": "vibe-overdrive",
+  "description": "Persistent local MCP server and pushback rules for Vibe Overdrive — 6 high-ROI native tools with in-RAM AST indexing, atomic apply+ship, zero-token codegen, and anti-sycophancy discipline."
+}

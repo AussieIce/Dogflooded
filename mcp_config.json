@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "vibe_overdrive": {
+      "command": "python",
+      "args": ["vibe_mcp_server.py"],
+      "env": {
+        "PYTHONUNBUFFERED": "1"
+      }
+    }
+  }
+}

@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Regression & unit test suite for Vibe Overdrive (stdlib unittest only).
+
+Run with:
+    python -m unittest discover -s tests -v
+"""
+from __future__ import annotations
+
+import http.server
+import importlib.util
+import json
+import os
+import socketserver
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+SKILL_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = SKILL_ROOT / "scripts"
+MCP_SERVER = SKILL_ROOT / "vibe_mcp_server.py"
+if not MCP_SERVER.is_file():
+    MCP_SERVER = SKILL_ROOT.parent.parent / "plugins" / "vibe-overdrive" / "vibe_mcp_server.py"
+
+if str(SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS_DIR))
+
+import vibe_apply  # noqa: E402
+import vibe_codemod  # noqa: E402
+import vibe_common  # noqa: E402
+import vibe_split  # noqa: E402
+import vibe_state  # noqa: E402
+
+
+def _load_mcp_module():
+    spec = importlib.util.spec_from_file_location("vibe_mcp_server_testmod", str(MCP_SERVER))
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class TestVibeApply(unittest.TestCase):
+    def test_atomic_multi_file_apply_and_undo(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pyproject.toml").write_text("[project]\nname='t'\n", encoding="utf-8")
+            a = root / "a.py"
+            b = root / "b.py"
+            c = root / "c.py"
+            a.write_text("x = 1\n", encoding="utf-8")
+            b.write_text("remove_me = True\n", encoding="utf-8")
+
+            spec = root / "spec.json"
+            spec.write_text(
+                json.dumps(
+                    {
+                        "edits": [
+                            {"file": "a.py", "target": "x = 1", "replace": "x = 2"},
+                            {"file": "b.py", "delete": True},
+                            {"file": "c.py", "write": "created = True\n"},
+                        ]
+                    }
+                ),
+                encoding="utf-8",
+            )
+            rc = vibe_apply.main(["apply", str(root), "--spec", str(spec), "--no-ship", "--no-telemetry"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(a.read_text(encoding="utf-8"), "x = 2\n")
+            self.assertFalse(b.exists())
+            self.assertEqual(c.read_text(encoding="utf-8"), "created = True\n")
+
+            rc_u = vibe_apply.main(["undo", str(root)])
+            self.assertEqual(rc_u, 0)
+            self.assertEqual(a.read_text(encoding="utf-8"), "x = 1\n")
+            self.assertEqual(b.read_text(encoding="utf-8"), "remove_me = True\n")
+            self.assertFalse(c.exists())
+
+    def test_path_traversal_and_ambiguous_target_abort_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "proj"
+            root.mkdir()
+            a = root / "a.py"
+            a.write_text("x = 1\nx = 1\n", encoding="utf-8")
+
+            # Traversal blocked
+            plan, errs = vibe_apply._validate_and_plan(root, [{"file": "../escape.py", "write": "bad"}])
+            self.assertEqual(plan, [])
+            self.assertTrue(any("escapes root" in e for e in errs))
+
+            # Ambiguous target blocked
+            plan2, errs2 = vibe_apply._validate_and_plan(
+                root, [{"file": "a.py", "target": "x = 1", "replace": "x = 2"}]
+            )
+            self.assertEqual(plan2, [])
+            self.assertTrue(any("ambiguous" in e for e in errs2))
+            self.assertEqual(a.read_text(encoding="utf-8"), "x = 1\nx = 1\n")
+
+    def test_crlf_preserved_on_single_line_target_multiline_replace(self) -> None:
+        content = "a = 1\r\nb = 2\r\nc = 3\r\n"
+        updated, err = vibe_apply._apply_single_replace(content, "b = 2", "b = 20\nb2 = 21", False)
+        self.assertIsNone(err)
+        self.assertEqual(updated, "a = 1\r\nb = 20\r\nb2 = 21\r\nc = 3\r\n")
+
+    def test_dry_run_logs_zero_saved_tokens(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "a.py").write_text("x = 1\n" * 100, encoding="utf-8")
+            spec = root / "spec.json"
+            spec.write_text(
+                json.dumps({"edits": [{"file": "a.py", "target": "x = 1", "replace": "x = 2", "all": True}]}),
+                encoding="utf-8",
+            )
+            rc = vibe_apply.main(["apply", str(root), "--spec", str(spec), "--dry-run"])
+            self.assertEqual(rc, 0)
+            tel_path = root / ".vibe" / "telemetry.jsonl"
+            rec = json.loads(tel_path.read_text(encoding="utf-8").splitlines()[-1])
+            self.assertEqual(rec["saved_tokens"], 0)
+
+    def test_missing_vibe_ship_never_reports_ship_ready(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            with mock.patch.object(vibe_apply, "vibe_ship", None):
+                rc, summary, _, _ = vibe_apply._run_ship_gate(Path(td), True, False, 3.0, 1200)
+                self.assertNotEqual(rc, 0)
+                self.assertIn("BLOCKED", summary)
+
+
+class TestVibeCodemod(unittest.TestCase):
+    def test_js_ts_template_literal_interpolation_renamed(self) -> None:
+        src = "const msg = `hello oldSym ${oldSym} and ${fn(`inner ${oldSym}`)}`;\n"
+        updated, hits, _ = vibe_codemod.rename_in_text(src, ".ts", "oldSym", "newSym")
+        self.assertEqual(hits, 2)
+        self.assertEqual(
+            updated,
+            "const msg = `hello oldSym ${newSym} and ${fn(`inner ${newSym}`)}`;\n",
+        )
+
+    def test_strip_debug_python_preserves_valid_syntax_on_sole_block_stmt(self) -> None:
+        src = "def f(flag):\n    if flag:\n        breakpoint()\n    return 1\n"
+        updated, count, _ = vibe_codemod.strip_debug_in_text(src, ".py")
+        self.assertEqual(count, 1)
+        self.assertIn("        pass\n", updated)
+        # Must compile cleanly without IndentationError
+        compile(updated, "<test>", "exec")
+
+    def test_partial_write_failure_rolls_back_previous_files(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            f1 = root / "f1.py"
+            f2 = root / "f2.py"
+            f1.write_text("old_var = 1\n", encoding="utf-8")
+            f2.write_text("old_var = 2\n", encoding="utf-8")
+            edits = [
+                vibe_codemod.FileEdit(f1, "f1.py", "old_var = 1\n", "new_var = 1\n", 1, []),
+                vibe_codemod.FileEdit(f2, "f2.py", "old_var = 2\n", "new_var = 2\n", 1, []),
+            ]
+            real_write = vibe_codemod._write_utf8_atomic
+            calls = {"n": 0}
+
+            def flaky_write(p: Path, txt: str) -> None:
+                # Call 1 = undo snapshot, Call 2 = f1, Call 3 = f2 (fail!), Call 4 = rollback f1
+                calls["n"] += 1
+                if p == f2 and txt == "new_var = 2\n":
+                    raise OSError("simulated lock")
+                real_write(p, txt)
+
+            with mock.patch.object(vibe_codemod, "_write_utf8_atomic", side_effect=flaky_write):
+                rc = vibe_codemod._emit_report("rename", "update", "occ", edits, 2, root, True, True)
+            self.assertEqual(rc, 1)
+            self.assertEqual(f1.read_text(encoding="utf-8"), "old_var = 1\n")
+            self.assertEqual(f2.read_text(encoding="utf-8"), "old_var = 2\n")
+
+    def test_undo_validates_all_entries_before_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            f1 = root / "f1.py"
+            f1.write_text("current\n", encoding="utf-8")
+            undo_dir = root / ".vibe" / "undo"
+            undo_dir.mkdir(parents=True)
+            (undo_dir / "last_codemod.json").write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "files": [
+                            {"rel_path": "f1.py", "original_text": "restored\n"},
+                            {"rel_path": "../escape.py", "original_text": "bad\n"},
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            rc = vibe_codemod.main(["undo", str(root)])
+            self.assertEqual(rc, 1)
+            # f1 must NOT have been touched because entry #2 failed validation
+            self.assertEqual(f1.read_text(encoding="utf-8"), "current\n")
+
+
+class TestMeterAndSplit(unittest.TestCase):
+    def test_meter_deduplicates_identical_lines(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            vdir = root / ".vibe"
+            vdir.mkdir()
+            dup = '{"ts":1700000000,"tool":"vibe_ship","detail":"SHIP READY","raw_tokens":100,"out_tokens":20,"saved_tokens":80,"reduction_pct":80.0}'
+            (vdir / "telemetry.jsonl").write_text(dup + "\n" + dup + "\n", encoding="utf-8")
+            summary = vibe_state.load_telemetry_summary(root)
+            self.assertEqual(summary["total_calls"], 1)
+            self.assertEqual(summary["total_saved"], 80)
+
+    def test_vibe_split_no_fake_local_floor_and_modeled_label(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            # Only Python code (no config files) -> 0% local shard share
+            (root / "core.py").write_text(
+                "def compute(items):\n"
+                "    total = 0\n"
+                "    for x in items:\n"
+                "        if x > 0:\n"
+                "            total += x\n"
+                "        elif x < -5:\n"
+                "            total -= x\n"
+                "    return total\n",
+                encoding="utf-8",
+            )
+            text, _meta = vibe_split.run_experiment(root)
+            self.assertIn("modeled estimate", text)
+            self.assertIn("local=0t", text)
+
+            text_claude, _ = vibe_split.run_experiment(root, provider="claude")
+            self.assertIn("haiku=", text_claude)
+            self.assertIn("opus=", text_claude)
+
+            text_openai, _ = vibe_split.run_experiment(root, provider="openai")
+            self.assertIn("mini=", text_openai)
+            self.assertIn("mid=", text_openai)
+
+
+class TestRunProbeSliceAndMCP(unittest.TestCase):
+    def test_vibe_run_timeout_kills_process(self) -> None:
+        t0 = time.monotonic()
+        p = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS_DIR / "vibe_run.py"),
+                "--timeout",
+                "2",
+                "--no-telemetry",
+                "--cmd",
+                'python -c "import time; time.sleep(10)"',
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        self.assertEqual(p.returncode, 124)
+        self.assertLess(time.monotonic() - t0, 10.0)
+        self.assertIn("timed out after 2s", p.stdout)
+
+    def test_vibe_probe_localhost_and_redirect_guard(self) -> None:
+        class _H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_GET(self):
+                if self.path == "/redir":
+                    self.send_response(302)
+                    self.send_header("Location", "https://example.com/")
+                    self.end_headers()
+                else:
+                    body = b"<html><head><title>T</title></head><body>ok</body></html>"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+
+        httpd = socketserver.TCPServer(("127.0.0.1", 0), _H)
+        port = httpd.server_address[1]
+        th = threading.Thread(target=httpd.serve_forever, daemon=True)
+        th.start()
+        try:
+            p_rem = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "vibe_probe.py"), "https://example.com", "--no-telemetry"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(p_rem.returncode, 1)
+            self.assertIn("refusing non-local host", p_rem.stderr)
+
+            p_redir = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "vibe_probe.py"), f"http://127.0.0.1:{port}/redir", "--no-telemetry"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertNotEqual(p_redir.returncode, 0)
+            self.assertIn("blocked redirect to non-local host", p_redir.stdout + p_redir.stderr)
+
+            p_ok = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "vibe_probe.py"), f"http://127.0.0.1:{port}/", "--no-telemetry"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(p_ok.returncode, 0)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def test_mcp_protocol_cache_isolation_and_codemod_default(self) -> None:
+        mod = _load_mcp_module()
+        orig = [{"path": "a.py", "symbols": [{"name": "f"}]}]
+        r1, d1, m1 = mod._clone_index_result(orig, {"a.py": ["b.py"]}, {"k": [1]}, ram_hit=True)
+        r1[0]["symbols"].append({"name": "MUTATED"})
+        d1["a.py"].append("MUTATED")
+        m1["k"].append(2)
+        self.assertEqual(len(orig[0]["symbols"]), 1)
+        self.assertFalse(mod._same_or_child(r"c:\foobar\a.py", r"c:\foo"))
+        self.assertTrue(mod._same_or_child(r"c:\foo\a.py", r"c:\foo"))
+
+        with tempfile.TemporaryDirectory() as custom_scripts:
+            with mock.patch.dict(os.environ, {"VIBE_SCRIPTS_DIR": custom_scripts}):
+                self.assertEqual(mod._resolve_scripts_dir().resolve(), Path(custom_scripts).resolve())
+
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            (td_p / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+            (td_p / "a.py").write_text("def foo():\n    return 1\n", encoding="utf-8")
+            msgs = [
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "1999-01-01"}},
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "vibe_edit_and_ship",
+                        "arguments": {"path": td, "codemod": {"action": "rename", "old": "foo", "new": "bar"}},
+                    },
+                },
+            ]
+            p = subprocess.run(
+                [sys.executable, str(MCP_SERVER)],
+                input="\n".join(json.dumps(m) for m in msgs) + "\n",
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            res = {json.loads(l)["id"]: json.loads(l)["result"] for l in p.stdout.splitlines() if l.strip()}
+            self.assertEqual(res[1]["protocolVersion"], "2024-11-05")
+            self.assertIn("def foo():", (td_p / "a.py").read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()

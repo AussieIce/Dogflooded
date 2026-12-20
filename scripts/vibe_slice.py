@@ -1,0 +1,821 @@
+#!/usr/bin/env python3
+"""vibe_slice.py — Surgical Multi-Symbol & Line-Range Extractor.
+
+Extract exact symbols (Class, Class.method, function, interface, type) or
+line ranges across one or more files in a single call, with 1-indexed line
+numbers ready for edit_file and optional import headers.
+
+Zero third-party dependencies. Python 3.8+ compatible.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import vibe_common as vc  # noqa: E402
+import vibe_map as vm  # noqa: E402
+
+
+# ---------------------------------------------------------------------------
+# Target Parsing (Windows drive-letter safe)
+# ---------------------------------------------------------------------------
+
+_LINE_RANGE_RE = re.compile(r"^(.+?):(\d+)(?:-(\d+))?$")
+
+
+def parse_target(spec: str) -> Dict[str, Any]:
+    """Parse a target specification into file/symbol/range components."""
+    spec = spec.strip()
+    if spec.startswith("::"):
+        return {"mode": "global_symbol", "file": None, "symbol": spec[2:].strip()}
+    if "::" in spec:
+        file_part, sym_part = spec.split("::", 1)
+        return {"mode": "file_symbol", "file": file_part.strip(), "symbol": sym_part.strip()}
+    m = _LINE_RANGE_RE.match(spec)
+    if m:
+        file_part = m.group(1).strip()
+        # Guard against bare Windows drive letter like "C:"
+        if len(file_part) > 1:
+            start = int(m.group(2))
+            end = int(m.group(3)) if m.group(3) else start
+            if end < start:
+                start, end = end, start
+            return {"mode": "line_range", "file": file_part, "start": start, "end": end}
+    return {"mode": "file", "file": spec}
+
+
+def resolve_file_path(file_str: str, root: Path) -> Optional[Path]:
+    p = Path(file_str)
+    if p.is_absolute():
+        if p.is_symlink() and not vc.is_safe_path(root, p):
+            return None
+        if p.is_file():
+            resolved = p.resolve()
+            try:
+                p.relative_to(root.resolve())
+                if not vc.is_safe_path(root, resolved):
+                    return None
+            except ValueError:
+                pass
+            return resolved
+        return None
+    raw_cand = root / p
+    if raw_cand.exists() or raw_cand.is_symlink():
+        cand = raw_cand.resolve()
+        if not vc.is_safe_path(root, cand):
+            return None
+        if cand.is_file():
+            return cand
+        return None
+    raw_cwd = Path.cwd() / p
+    if raw_cwd.exists() or raw_cwd.is_symlink():
+        cand_cwd = raw_cwd.resolve()
+        if not vc.is_safe_path(root, cand_cwd):
+            return None
+        if cand_cwd.is_file():
+            return cand_cwd
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Import Header Extraction
+# ---------------------------------------------------------------------------
+
+def extract_import_lines(path: Path, text: str, lines: List[str], max_import_lines: int = 35) -> List[Tuple[int, str]]:
+    """Extract top-level import lines (1-indexed) for a file."""
+    lang = vc.detect_language(path)
+    spans: List[Tuple[int, int]] = []
+
+    if lang == "python":
+        try:
+            tree = ast.parse(text)
+            for node in tree.body:
+                if isinstance(node, (ast.Import, ast.ImportFrom)):
+                    s = getattr(node, "lineno", 1)
+                    e = vm._node_end_lineno(node, s)
+                    spans.append((s, e))
+        except SyntaxError:
+            for idx, line in enumerate(lines[:120]):
+                if re.match(r"^\s*(?:import |from .+ import )", line):
+                    spans.append((idx + 1, idx + 1))
+    elif lang in ("typescript", "tsx", "javascript", "jsx", "vue", "svelte"):
+        i = 0
+        limit = min(len(lines), 160)
+        while i < limit:
+            stripped = lines[i].strip()
+            if re.match(r"^(?:import\b|const\s+.*=\s*require\s*\(|let\s+.*=\s*require\s*\(|var\s+.*=\s*require\s*\()", stripped):
+                start = i + 1
+                end = start
+                if stripped.startswith("import") and "from" not in stripped and ";" not in stripped and "{" in stripped:
+                    j = i + 1
+                    while j < limit and j < i + 25:
+                        end = j + 1
+                        if "from" in lines[j] or ";" in lines[j]:
+                            break
+                        j += 1
+                    i = end
+                else:
+                    i += 1
+                spans.append((start, end))
+                continue
+            i += 1
+    elif lang == "go":
+        in_block = False
+        for idx, line in enumerate(lines[:120]):
+            st = line.strip()
+            if st.startswith("import ("):
+                in_block = True
+                spans.append((idx + 1, idx + 1))
+            elif in_block:
+                spans.append((idx + 1, idx + 1))
+                if st.startswith(")"):
+                    in_block = False
+            elif st.startswith('import "'):
+                spans.append((idx + 1, idx + 1))
+    elif lang == "rust":
+        for idx, line in enumerate(lines[:120]):
+            if re.match(r"^\s*(?:pub\s+)?(?:use |mod |extern crate )", line):
+                spans.append((idx + 1, idx + 1))
+    elif lang in ("dart", "java", "csharp", "kotlin", "swift", "cpp", "c"):
+        for idx, line in enumerate(lines[:120]):
+            if re.match(r"^\s*(?:import |using |#include |package )", line):
+                spans.append((idx + 1, idx + 1))
+    elif lang in ("lua", "luau"):
+        for idx, line in enumerate(lines[:100]):
+            if "require(" in line or "require '" in line or 'require "' in line:
+                spans.append((idx + 1, idx + 1))
+
+    result: List[Tuple[int, str]] = []
+    seen_ln: Set[int] = set()
+    for s, e in spans:
+        for ln, txt in vc.safe_slice_lines(lines, s, e):
+            if ln not in seen_ln:
+                seen_ln.add(ln)
+                result.append((ln, txt))
+                if len(result) >= max_import_lines:
+                    return result
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Symbol Resolution (AST + Polyglot + Repo Index)
+# ---------------------------------------------------------------------------
+
+def _flatten_symbols(symbols: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    flat: List[Dict[str, Any]] = []
+    for s in symbols:
+        flat.append(s)
+        for ch in s.get("children", []):
+            flat.append(ch)
+    return flat
+
+
+def _find_py_symbol_deep(text: str, query: str) -> List[Dict[str, Any]]:
+    """Deep AST fallback for Python (catches any constant, nested fn, or dotted qualname)."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+    matches: List[Dict[str, Any]] = []
+    want_dotted = "." in query
+
+    def _visit(body: List[ast.stmt], prefix: str = "") -> None:
+        for node in body:
+            if isinstance(node, ast.ClassDef):
+                qn = "{}.{}".format(prefix, node.name) if prefix else node.name
+                if qn == query or (not want_dotted and node.name == query):
+                    matches.append({
+                        "kind": "class",
+                        "name": node.name,
+                        "qualname": qn,
+                        "start": vm._node_start_lineno(node),
+                        "end": vm._node_end_lineno(node, node.lineno),
+                    })
+                _visit(node.body, qn)
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                qn = "{}.{}".format(prefix, node.name) if prefix else node.name
+                if qn == query or (not want_dotted and node.name == query):
+                    matches.append({
+                        "kind": "method" if prefix else "fn",
+                        "name": node.name,
+                        "qualname": qn,
+                        "start": vm._node_start_lineno(node),
+                        "end": vm._node_end_lineno(node, node.lineno),
+                    })
+                _visit(node.body, qn)
+            elif not prefix and isinstance(node, (ast.Assign, ast.AnnAssign)):
+                targets = list(node.targets) if isinstance(node, ast.Assign) else [node.target]
+                for t in targets:
+                    if isinstance(t, ast.Name) and t.id == query:
+                        ln = getattr(node, "lineno", 1)
+                        matches.append({
+                            "kind": "const",
+                            "name": t.id,
+                            "qualname": t.id,
+                            "start": ln,
+                            "end": vm._node_end_lineno(node, ln),
+                        })
+
+    _visit(tree.body)
+    return matches
+
+
+def _find_regex_symbol_fallback(lines: List[str], lang: str, query: str) -> List[Dict[str, Any]]:
+    """Fallback declaration search for any symbol missed by primary parser."""
+    leaf = query.split(".")[-1]
+    escaped = re.escape(leaf)
+    pat = re.compile(
+        r"^\s*(?:export\s+)?(?:default\s+)?(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:local\s+)?"
+        r"(?:function|class|interface|type|enum|struct|trait|const|let|var|fn|func|def)\s+"
+        + escaped + r"\b"
+    )
+    matches: List[Dict[str, Any]] = []
+    for idx, line in enumerate(lines):
+        if pat.match(line):
+            if lang == "python":
+                end = vm.find_indent_block_end(lines, idx)
+            elif lang in ("lua", "luau"):
+                end = vm.find_lua_block_end(lines, idx)
+            else:
+                end = vm.find_brace_block_end(lines, idx)
+            matches.append({
+                "kind": "symbol",
+                "name": leaf,
+                "qualname": query,
+                "start": idx + 1,
+                "end": end,
+            })
+            break
+    return matches
+
+
+def find_symbol_in_file(path: Path, root: Path, text: str, query: str) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """Find matching symbol(s) inside a file; also returns all known symbol names for suggestions."""
+    rec = vm.parse_file_symbols(path, root, text=text)
+    flat = _flatten_symbols(rec["symbols"]) if rec else []
+    available = [s["qualname"] for s in flat]
+
+    # 1. Exact qualname match
+    exact_q = [s for s in flat if s["qualname"] == query]
+    if exact_q:
+        return exact_q, available
+
+    # 2. Exact leaf name match
+    exact_n = [s for s in flat if s["name"] == query]
+    if exact_n:
+        return exact_n, available
+
+    # 3. Deep Python AST lookup (catches constants beyond cap / nested functions)
+    lang = vc.detect_language(path)
+    if lang == "python":
+        deep = _find_py_symbol_deep(text, query)
+        if deep:
+            return deep, available
+
+    # 4. Case-insensitive qualname or name match
+    ql = query.lower()
+    ci = [s for s in flat if s["qualname"].lower() == ql or s["name"].lower() == ql]
+    if ci:
+        return ci, available
+
+    # 5. Suffix dotted match (e.g. ".method")
+    suf = [s for s in flat if s["qualname"].lower().endswith("." + ql)]
+    if suf:
+        return suf, available
+
+    # 6. Regex fallback
+    fb = _find_regex_symbol_fallback(text.splitlines(), lang, query)
+    if fb:
+        return fb, available
+
+    return [], available
+
+
+def locate_global_symbol(root: Path, query: str) -> List[Tuple[Path, Dict[str, Any]]]:
+    """Locate ::SymbolName across the repository using .vibe/index.json or fast scan."""
+    hits: List[Tuple[Path, Dict[str, Any]]] = []
+    ql = query.lower()
+
+    def _match_record(rel_path: str, syms: List[Dict[str, Any]], score_tier: int) -> List[Tuple[int, Path, Dict[str, Any]]]:
+        found: List[Tuple[int, Path, Dict[str, Any]]] = []
+        full_p = (root / rel_path).resolve()
+        if not full_p.is_file():
+            return found
+        for s in _flatten_symbols(syms):
+            if s["qualname"] == query:
+                found.append((0 + score_tier, full_p, s))
+            elif s["name"] == query:
+                found.append((1 + score_tier, full_p, s))
+            elif s["qualname"].lower() == ql or s["name"].lower() == ql:
+                found.append((2 + score_tier, full_p, s))
+        return found
+
+    ranked: List[Tuple[int, Path, Dict[str, Any]]] = []
+    idx = vm.load_index(root)
+    if idx and isinstance(idx.get("files"), dict):
+        for rel_path, rec in idx["files"].items():
+            ranked.extend(_match_record(rel_path, rec.get("symbols", []), 0))
+
+    if not ranked:
+        # Live scan across repo
+        for fpath in vc.iter_source_files(root):
+            rec = vm.parse_file_symbols(fpath, root)
+            if rec:
+                ranked.extend(_match_record(rec["path"], rec.get("symbols", []), 0))
+
+    # Re-verify boundaries on disk for top candidates in case index is slightly stale
+    ranked.sort(key=lambda x: (x[0], str(x[1]), x[2]["start"]))
+    seen_keys: Set[Tuple[Path, str, int]] = set()
+    for _, fpath, sym in ranked:
+        key = (fpath, sym["qualname"], sym["start"])
+        if key not in seen_keys:
+            seen_keys.add(key)
+            hits.append((fpath, sym))
+        if len(hits) >= 10:
+            break
+    return hits
+
+
+# ---------------------------------------------------------------------------
+# Output Formatting
+# ---------------------------------------------------------------------------
+# Rendering & Minification
+# ---------------------------------------------------------------------------
+
+_HASH_COMMENT_LANGS: Set[str] = {
+    "python", "ruby", "shell", "powershell", "yaml", "toml",
+    "php", "perl", "r", "makefile", "dockerfile",
+}
+_SLASH_COMMENT_LANGS: Set[str] = {
+    "typescript", "tsx", "javascript", "jsx", "rust", "go",
+    "java", "kotlin", "csharp", "cpp", "c", "php", "swift",
+    "dart", "scss",
+}
+_BLOCK_COMMENT_LANGS: Set[str] = _SLASH_COMMENT_LANGS | {"css", "sql"}
+
+_HASH_PRAGMA_RE = re.compile(
+    r"^#\s*(?:type\s*:|noqa\b|pragma\s*:|pylint\s*:|mypy\s*:|pyright\s*:|"
+    r"fmt\s*:|isort\s*:|ruff\s*:|coding\s*[:=]|-\*-\s*coding)",
+    re.IGNORECASE,
+)
+_SLASH_PRAGMA_RE = re.compile(
+    r"^(?://|/\*)\s*(?:@ts-|eslint-|prettier-ignore|nolint|noinspection|pragma\b|go:|SAFETY:)",
+    re.IGNORECASE,
+)
+_CRITICAL_COMMENT_RE = re.compile(
+    r"\b(?:WARNING|IMPORTANT|INVARIANT|DO\s+NOT|CAUTION|SECURITY|CRITICAL|HACK|FIXME|BUG|vibe-ignore)\b",
+    re.IGNORECASE,
+)
+
+
+def _analyze_python_minify(text: str) -> Tuple[Dict[int, int], Set[int]]:
+    """Return (docstring_line_to_start, multiline_str_inner_lines) for Python."""
+    line_to_doc_start: Dict[int, int] = {}
+    multiline_str_inner: Set[int] = set()
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return line_to_doc_start, multiline_str_inner
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            body = getattr(node, "body", None)
+            if body:
+                first = body[0]
+                if (
+                    isinstance(first, ast.Expr)
+                    and isinstance(first.value, ast.Constant)
+                    and isinstance(first.value.value, str)
+                ):
+                    start_ln = getattr(first, "lineno", None)
+                    end_ln = getattr(first, "end_lineno", None)
+                    if start_ln is not None and end_ln is not None and (end_ln - start_ln + 1) > 2:
+                        for dln in range(start_ln, end_ln + 1):
+                            line_to_doc_start[dln] = start_ln
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            start_ln = getattr(node, "lineno", None)
+            end_ln = getattr(node, "end_lineno", None)
+            if start_ln is not None and end_ln is not None and end_ln > start_ln:
+                for sln in range(start_ln + 1, end_ln + 1):
+                    multiline_str_inner.add(sln)
+
+    return line_to_doc_start, multiline_str_inner
+
+
+def _analyze_block_comments(lines: List[str]) -> Set[int]:
+    """Identify 1-indexed line numbers that are pure full-line /* ... */ comments."""
+    pure_block_lines: Set[int] = set()
+    in_block = False
+    keep_current_block = False
+    pending_block: List[int] = []
+
+    for idx, raw in enumerate(lines, start=1):
+        stripped = raw.strip()
+        if in_block:
+            if _CRITICAL_COMMENT_RE.search(stripped):
+                keep_current_block = True
+            if "*/" in raw:
+                after = raw.split("*/", 1)[1].strip()
+                if not keep_current_block and after == "":
+                    pending_block.append(idx)
+                    pure_block_lines.update(pending_block)
+                elif not keep_current_block:
+                    pure_block_lines.update(pending_block)
+                pending_block = []
+                in_block = False
+                keep_current_block = False
+            else:
+                if not keep_current_block:
+                    pending_block.append(idx)
+            continue
+
+        if stripped.startswith("/*"):
+            is_keep = bool(_SLASH_PRAGMA_RE.match(stripped) or _CRITICAL_COMMENT_RE.search(stripped))
+            if "*/" in stripped[2:]:
+                if not is_keep:
+                    after = stripped[2:].split("*/", 1)[1].strip()
+                    if after == "":
+                        pure_block_lines.add(idx)
+            else:
+                in_block = True
+                keep_current_block = is_keep
+                pending_block = [] if is_keep else [idx]
+
+    if pending_block and not keep_current_block:
+        pure_block_lines.update(pending_block)
+
+    return pure_block_lines
+
+
+def minify_pairs(
+    pairs: List[Tuple[int, str]],
+    lang: str,
+    py_analysis: Optional[Tuple[Dict[int, int], Set[int]]] = None,
+    block_comment_lines: Optional[Set[int]] = None,
+) -> List[Tuple[int, str]]:
+    """Strip pure comments, trim >2-line Python docstrings, collapse blank runs.
+
+    Preserves exact original 1-indexed line numbers, shebangs, pragmas, and inline code.
+    """
+    if not pairs:
+        return []
+
+    line_to_doc_start: Dict[int, int] = py_analysis[0] if py_analysis else {}
+    multiline_str_inner: Set[int] = py_analysis[1] if py_analysis else set()
+    block_lines: Set[int] = block_comment_lines or set()
+
+    emitted_docs: Set[int] = set()
+    out: List[Tuple[int, str]] = []
+    prev_blank = False
+
+    for ln, txt in pairs:
+        # 1. Trim >2-line Python docstrings into a single """...""" marker
+        if lang == "python" and ln in line_to_doc_start:
+            doc_start = line_to_doc_start[ln]
+            if doc_start not in emitted_docs:
+                emitted_docs.add(doc_start)
+                indent = txt[: len(txt) - len(txt.lstrip(" \t"))]
+                out.append((ln, indent + '"""..."""'))
+                prev_blank = False
+            continue
+
+        # 2. Strip pure full-line block comments (/* ... */), preserving critical comments
+        if ln in block_lines and not _CRITICAL_COMMENT_RE.search(txt):
+            continue
+
+        stripped = txt.strip()
+
+        # 3. Strip pure full-line # or // comments (preserving shebangs, pragmas & critical warnings)
+        if stripped:
+            if lang in _HASH_COMMENT_LANGS and stripped.startswith("#"):
+                if (
+                    not stripped.startswith("#!")
+                    and not _HASH_PRAGMA_RE.match(stripped)
+                    and not _CRITICAL_COMMENT_RE.search(stripped)
+                    and ln not in multiline_str_inner
+                ):
+                    continue
+            elif lang in _SLASH_COMMENT_LANGS and stripped.startswith("//"):
+                if (
+                    not _SLASH_PRAGMA_RE.match(stripped)
+                    and not _CRITICAL_COMMENT_RE.search(stripped)
+                ):
+                    continue
+
+        # 4. Collapse consecutive blank lines
+        if stripped == "":
+            if prev_blank:
+                continue
+            prev_blank = True
+            out.append((ln, txt))
+        else:
+            prev_blank = False
+            out.append((ln, txt))
+
+    while out and out[0][1].strip() == "":
+        out.pop(0)
+    while out and out[-1][1].strip() == "":
+        out.pop()
+
+    return out
+
+
+def _format_numbered(
+    pairs: List[Tuple[int, str]],
+    max_lines: int,
+    mark_gaps: bool = False,
+) -> List[str]:
+    if not pairs:
+        return []
+    max_ln = pairs[-1][0]
+    width = max(4, len(str(max_ln)))
+    fmt = "{:>" + str(width) + "d}| {}"
+
+    def _render_chunk(chunk: List[Tuple[int, str]]) -> List[str]:
+        lines_out: List[str] = []
+        prev_ln: Optional[int] = None
+        for ln, txt in chunk:
+            if mark_gaps and prev_ln is not None and (ln - prev_ln) > 1:
+                lines_out.append(" " * width + "| ... ({} omitted)".format(ln - prev_ln - 1))
+            lines_out.append(fmt.format(ln, txt))
+            prev_ln = ln
+        return lines_out
+
+    if len(pairs) <= max_lines:
+        return _render_chunk(pairs)
+
+    head_n = max(10, int(max_lines * 0.72))
+    tail_n = max(5, max_lines - head_n - 1)
+    omitted = len(pairs) - head_n - tail_n
+    out = _render_chunk(pairs[:head_n])
+    out.append(" " * width + "| ... ({} lines omitted; pass --max-lines {} to expand) ...".format(omitted, len(pairs)))
+    out.extend(_render_chunk(pairs[-tail_n:]))
+    return out
+
+
+def _suggest_names(query: str, available: List[str]) -> str:
+    if not available:
+        return "(no symbols parsed in file)"
+    ql = query.lower()
+    scored = sorted(
+        available,
+        key=lambda name: (
+            0 if ql in name.lower() else 1,
+            abs(len(name) - len(query)),
+            name,
+        ),
+    )
+    return "available: " + ", ".join(scored[:8])
+
+
+# ---------------------------------------------------------------------------
+# CLI Entry Point
+# ---------------------------------------------------------------------------
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="vibe_slice.py",
+        description="Surgical multi-symbol & line-range code extractor.",
+    )
+    p.add_argument(
+        "targets",
+        nargs="+",
+        help="Targets: file.py::Symbol, file.py::Cls.method, file.py:10-45, ::Symbol, or file.py",
+    )
+    p.add_argument("--root", default=None, help="Repository root for relative paths & ::Symbol search (default: .)")
+    p.add_argument("--with-imports", action="store_true", help="Prepend file's import header once per file")
+    p.add_argument("--pad", type=int, default=2, help="Context padding lines around each slice (default: 2)")
+    p.add_argument("--max-lines", type=int, default=160, help="Max lines per slice before middle-elision (default: 160)")
+    p.add_argument(
+        "--minify",
+        action="store_true",
+        help="Strip pure comments (preserving critical warnings/pragmas), collapse blank runs, and trim >2-line Python docstrings while preserving exact line numbers",
+    )
+    p.add_argument(
+        "--raw-unredacted",
+        action="store_true",
+        help="Disable read-boundary secret redaction and prompt-injection tagging",
+    )
+    p.add_argument("--no-telemetry", action="store_true", help="Skip persisting token-savings telemetry")
+    return p
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    vc.configure_stdio()
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+
+    root_explicit = args.root is not None
+    root_dir = Path(args.root if root_explicit else ".").resolve()
+    if not root_dir.exists():
+        print("Error: --root does not exist: {}".format(args.root), file=sys.stderr)
+        return 2
+    pad = max(0, args.pad)
+    max_lines = max(12, args.max_lines)
+
+    file_cache: Dict[Path, Tuple[str, List[str]]] = {}
+    minify_cache: Dict[Path, Tuple[str, Optional[Tuple[Dict[int, int], Set[int]]], Optional[Set[int]]]] = {}
+    imports_emitted: Set[Path] = set()
+    touched_files: Dict[Path, int] = {}
+    out_blocks: List[str] = []
+    had_error = False
+
+    def _load(fpath: Path) -> Optional[Tuple[str, List[str]]]:
+        if fpath in file_cache:
+            return file_cache[fpath]
+        text = vc.read_text_safe(fpath)
+        if text is None:
+            return None
+        lines = text.splitlines()
+        file_cache[fpath] = (text, lines)
+        touched_files[fpath] = len(text)
+        return text, lines
+
+    def _prepare_pairs(fpath: Path, text: str, lines: List[str], pairs: List[Tuple[int, str]]) -> List[Tuple[int, str]]:
+        if not args.minify:
+            return pairs
+        if fpath not in minify_cache:
+            lang = vc.detect_language(fpath)
+            py_info = _analyze_python_minify(text) if lang == "python" else None
+            blk_info = _analyze_block_comments(lines) if lang in _BLOCK_COMMENT_LANGS else None
+            minify_cache[fpath] = (lang, py_info, blk_info)
+        lang, py_info, blk_info = minify_cache[fpath]
+        return minify_pairs(pairs, lang, py_analysis=py_info, block_comment_lines=blk_info)
+
+    def _maybe_imports(fpath: Path, text: str, lines: List[str], rel: str) -> None:
+        if not args.with_imports or fpath in imports_emitted:
+            return
+        imports_emitted.add(fpath)
+        imp_pairs = extract_import_lines(fpath, text, lines)
+        if imp_pairs:
+            imp_pairs = _prepare_pairs(fpath, text, lines, imp_pairs)
+            if imp_pairs:
+                block = ["=== {} [imports] ===".format(rel)]
+                block.extend(_format_numbered(imp_pairs, max_lines=40))
+                out_blocks.append("\n".join(block))
+
+    for raw_target in args.targets:
+        parsed = parse_target(raw_target)
+        mode = parsed["mode"]
+
+        if mode == "global_symbol":
+            sym_query = parsed["symbol"]
+            hits = locate_global_symbol(root_dir, sym_query)
+            if not hits:
+                out_blocks.append("=== ::{} [NOT FOUND] ===".format(sym_query))
+                had_error = True
+                continue
+            show_hits = hits[:3]
+            for fpath, sym in show_hits:
+                if not vc.is_safe_path(root_dir, fpath):
+                    continue
+                loaded = _load(fpath)
+                if loaded is None:
+                    continue
+                text, lines = loaded
+                rel = vc.rel_posix(fpath, root_dir)
+                # Refresh exact bounds live from file in case index drifted
+                live_matches, _ = find_symbol_in_file(fpath, root_dir, text, sym["qualname"])
+                active_sym = live_matches[0] if live_matches else sym
+                _maybe_imports(fpath, text, lines, rel)
+                s = max(1, active_sym["start"] - pad)
+                e = min(len(lines), active_sym["end"] + pad)
+                pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e))
+                hdr = "=== {}::{} [L{}-{}] ===".format(rel, active_sym["qualname"], active_sym["start"], active_sym["end"])
+                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=args.minify)))
+            if len(hits) > 3:
+                others = ", ".join(
+                    "{}::{}[L{}]".format(vc.rel_posix(p, root_dir), s["qualname"], s["start"])
+                    for p, s in hits[3:]
+                )
+                out_blocks.append("... (+{} more matches for ::{}: {})".format(len(hits) - 3, sym_query, others))
+            continue
+
+        fpath = resolve_file_path(parsed["file"], root_dir)
+        if fpath is None:
+            raw_p = Path(parsed["file"])
+            cand_check = raw_p if raw_p.is_absolute() else (root_dir / raw_p)
+            if (cand_check.exists() or cand_check.is_symlink()) and not vc.is_safe_path(root_dir, cand_check):
+                out_blocks.append("=== {} [BLOCKED: ESCAPES ROOT] ===".format(raw_target))
+            else:
+                out_blocks.append("=== {} [FILE NOT FOUND] ===".format(raw_target))
+            had_error = True
+            continue
+        loaded = _load(fpath)
+        if loaded is None:
+            out_blocks.append("=== {} [UNREADABLE / BINARY] ===".format(raw_target))
+            had_error = True
+            continue
+
+        text, lines = loaded
+        rel = vc.rel_posix(fpath, root_dir)
+        _maybe_imports(fpath, text, lines, rel)
+
+        if mode == "line_range":
+            req_s, req_e = parsed["start"], parsed["end"]
+            s = max(1, req_s - pad)
+            e = min(len(lines), req_e + pad)
+            pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e))
+            hdr = "=== {} [L{}-{} of {}] ===".format(rel, req_s, req_e, len(lines))
+            out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=args.minify)))
+
+        elif mode == "file_symbol":
+            sym_query = parsed["symbol"]
+            matches, available = find_symbol_in_file(fpath, root_dir, text, sym_query)
+            if not matches:
+                out_blocks.append(
+                    "=== {}::{} [SYMBOL NOT FOUND] ===\n  {}".format(
+                        rel, sym_query, _suggest_names(sym_query, available)
+                    )
+                )
+                had_error = True
+                continue
+            for sym in matches[:3]:
+                s = max(1, sym["start"] - pad)
+                e = min(len(lines), sym["end"] + pad)
+                pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e))
+                hdr = "=== {}::{} [L{}-{}] ===".format(rel, sym["qualname"], sym["start"], sym["end"])
+                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=args.minify)))
+
+        else:
+            # Whole file target: full file if small, otherwise compact outline + head/tail preview
+            if len(lines) <= max_lines:
+                pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, 1, len(lines)))
+                hdr = "=== {} ({}L) ===".format(rel, len(lines))
+                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=args.minify)))
+            else:
+                rec = vm.parse_file_symbols(fpath, root_dir, text=text)
+                block = ["=== {} ({}L > max-lines {}; outline + preview) ===".format(rel, len(lines), max_lines)]
+                if rec:
+                    block.append(vm._format_full_file(rec))
+                head_pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, 1, min(20, len(lines))))
+                tail_start = max(21, len(lines) - 14)
+                tail_pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, tail_start, len(lines)))
+                block.append("--- head (L1-20) ---")
+                block.extend(_format_numbered(head_pairs, 20, mark_gaps=args.minify))
+                block.append("--- tail (L{}-{}) ---".format(tail_start, len(lines)))
+                block.extend(_format_numbered(tail_pairs, 15, mark_gaps=args.minify))
+                block.append("Tip: slice a symbol with `{}::<Symbol>` or lines with `{}:start-end`".format(rel, rel))
+                out_blocks.append("\n".join(block))
+
+    out_text = "\n\n".join(out_blocks)
+    guard_stats: Dict[str, int] = {"redacted": 0, "injections": 0}
+    if not args.raw_unredacted and out_text:
+        out_text, guard_stats = vc.guard_untrusted_text(out_text, redact=True, tag_injection=True)
+    raw_chars = sum(touched_files.values())
+    if root_explicit:
+        cand = vc.find_repo_root(root_dir)
+        telemetry_root = cand if (cand == root_dir or (cand / ".git").exists()) else root_dir
+    elif touched_files:
+        try:
+            common_dir = Path(
+                os.path.commonpath([str(p.parent.resolve()) for p in touched_files])
+            ).resolve()
+        except ValueError:
+            common_dir = next(iter(touched_files)).parent.resolve()
+        cand = vc.find_repo_root(common_dir)
+        try:
+            is_home = cand == Path.home().resolve()
+        except Exception:
+            is_home = False
+        if cand != common_dir and not is_home and ((cand / ".git").exists() or (cand / ".vibe").exists()):
+            telemetry_root = cand
+        elif all(vc.is_safe_path(root_dir, p) for p in touched_files) and any(
+            (root_dir / m).exists() for m in vc.ROOT_MARKERS
+        ):
+            telemetry_root = root_dir
+        else:
+            telemetry_root = common_dir
+    else:
+        telemetry_root = vc.find_repo_root(root_dir)
+    stats = vc.record_telemetry(
+        "vibe_slice",
+        raw_chars,
+        len(out_text),
+        root=telemetry_root,
+        detail="{} target(s){}".format(len(args.targets), " [min]" if args.minify else ""),
+        persist=not args.no_telemetry,
+    )
+    print(out_text)
+    extra_parts = ["{} file(s)".format(len(touched_files))]
+    if args.minify:
+        extra_parts.append("minified")
+    if guard_stats.get("redacted", 0) > 0:
+        extra_parts.append("redacted={}".format(guard_stats["redacted"]))
+    if guard_stats.get("injections", 0) > 0:
+        extra_parts.append("inj={}".format(guard_stats["injections"]))
+    if guard_stats.get("redacted", 0) > 0 or guard_stats.get("injections", 0) > 0:
+        extra_parts.append("modified; pass --raw-unredacted for verbatim edit targets")
+    extra = ", ".join(extra_parts)
+    print(vc.format_savings_footer(stats, extra=extra))
+    return 1 if (had_error and not touched_files) else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -32,6 +32,9 @@ if str(SCRIPTS_DIR) not in sys.path:
 import vibe_apply  # noqa: E402
 import vibe_codemod  # noqa: E402
 import vibe_common  # noqa: E402
+import vibe_map  # noqa: E402
+import vibe_run  # noqa: E402
+import vibe_slice  # noqa: E402
 import vibe_split  # noqa: E402
 import vibe_state  # noqa: E402
 
@@ -353,6 +356,85 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             res = {json.loads(l)["id"]: json.loads(l)["result"] for l in p.stdout.splitlines() if l.strip()}
             self.assertEqual(res[1]["protocolVersion"], "2024-11-05")
             self.assertIn("def foo():", (td_p / "a.py").read_text(encoding="utf-8"))
+
+    def test_vibe_run_argv_list_prevents_shell_injection(self) -> None:
+        rc, out, _ = vibe_run.run_command_capture(
+            [sys.executable, "-c", "import sys; print(sys.argv[1])", "safe & echo INJECTED"],
+            timeout=10,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.strip(), "safe & echo INJECTED")
+
+    def test_ts_ast_parsing_extracts_symbols(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ts_file = root / "service.ts"
+            ts_file.write_text(
+                "import { join } from 'path';\n"
+                "export interface UserConfig {\n"
+                "  id: string;\n"
+                "}\n"
+                "export class AuthService {\n"
+                "  async verifyToken(tok: string): Promise<boolean> {\n"
+                "    return tok.length > 0;\n"
+                "  }\n"
+                "}\n"
+                "export const formatUser = (u: UserConfig) => join(u.id);\n",
+                encoding="utf-8",
+            )
+            rec = vibe_map.parse_file_symbols(ts_file, root)
+            self.assertIsNotNone(rec)
+            assert rec is not None
+            all_qualnames = set()
+            for s in rec.get("symbols", []):
+                all_qualnames.add(s.get("qualname") or s.get("name"))
+                for ch in s.get("children", []):
+                    all_qualnames.add(ch.get("qualname") or ch.get("name"))
+            self.assertIn("UserConfig", all_qualnames)
+            self.assertIn("AuthService", all_qualnames)
+            self.assertIn("AuthService.verifyToken", all_qualnames)
+            self.assertIn("formatUser", all_qualnames)
+            self.assertIn("path", rec.get("imports", []))
+
+    def test_slice_blocks_parent_traversal(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            outer = Path(td)
+            secret = outer / "secret.txt"
+            secret.write_text("TOP_SECRET\n", encoding="utf-8")
+            proj = outer / "proj"
+            proj.mkdir()
+
+            p = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "vibe_slice.py"), "--root", str(proj), "--no-telemetry", "../secret.txt"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("ESCAPES ROOT", p.stdout)
+            self.assertNotIn("TOP_SECRET", p.stdout)
+
+    def test_slice_blocks_escaping_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            outer = Path(td)
+            secret = outer / "secret.txt"
+            secret.write_text("TOP_SECRET\n", encoding="utf-8")
+            proj = outer / "proj"
+            proj.mkdir()
+
+            link_path = proj / "leak.txt"
+            try:
+                os.symlink(str(secret), str(link_path))
+            except OSError:
+                self.skipTest("OS does not permit unprivileged symlink creation")
+            p2 = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "vibe_slice.py"), "--root", str(proj), "--no-telemetry", "leak.txt"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertNotEqual(p2.returncode, 0)
+            self.assertNotIn("TOP_SECRET", p2.stdout)
 
 
 if __name__ == "__main__":

@@ -323,8 +323,8 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
         d1["a.py"].append("MUTATED")
         m1["k"].append(2)
         self.assertEqual(len(orig[0]["symbols"]), 1)
-        self.assertFalse(mod._same_or_child(r"c:\foobar\a.py", r"c:\foo"))
-        self.assertTrue(mod._same_or_child(r"c:\foo\a.py", r"c:\foo"))
+        self.assertFalse(mod._same_or_child(os.path.join("foobar", "a.py"), "foo"))
+        self.assertTrue(mod._same_or_child(os.path.join("foo", "a.py"), "foo"))
 
         with tempfile.TemporaryDirectory() as custom_scripts:
             with mock.patch.dict(os.environ, {"VIBE_SCRIPTS_DIR": custom_scripts}):

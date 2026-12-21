@@ -28,7 +28,7 @@ jobs:
           node-version: "22"
 
       - name: Syntax-check all Python files
-        run: python -m py_compile vibe_mcp_server.py scripts/*.py tests/*.py
+        run: python -m compileall -q vibe_mcp_server.py scripts tests
 
       - name: Run unittest suite
         run: python -m unittest discover -s tests -v

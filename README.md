@@ -10,7 +10,7 @@ Local, **zero-dependency** MCP server and Python/Node code-intelligence toolkit 
 Works with **Antigravity**, **Claude Code**, **Claude Desktop**, **OpenAI Codex CLI**, and **Cursor**.
 
 > [!IMPORTANT]
-> **Free & Open Source — Permanently.** Dogflooded is and will always remain free and open source under the [MIT License](LICENSE). It will never be put behind a paywall, requires no account or subscription, and will never be locked behind a company or third-party platform. If any site charges money or requires sign-up to access Dogflooded, it is not affiliated with this project.
+> **Free & Open Source — Permanently.** If AI helped build it, it stays free. Dogflooded is and will always remain free and open source under the [MIT License](LICENSE). It will never be put behind a paywall, requires no account or subscription, and will never be locked behind a company or third-party platform. If any site charges money or requires sign-up to access Dogflooded, it is not affiliated with this project.
 
 ---
 

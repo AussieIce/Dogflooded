@@ -1,5 +1,7 @@
 # Dogflooded (Vibe Overdrive)
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-aussieice-dogflooded-1f4a982e/badge.svg)](https://www.tensorblock.co/mcp/servers/github-aussieice-dogflooded-1f4a982e)
+
 [![Tests](https://github.com/AussieIce/Dogflooded/actions/workflows/test.yml/badge.svg)](https://github.com/AussieIce/Dogflooded/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-green.svg)](#requirements)

@@ -1,11 +1,12 @@
 # Dogflooded (Vibe Overdrive)
 
+[![Release](https://img.shields.io/github/v/release/AussieIce/Dogflooded?color=orange)](https://github.com/AussieIce/Dogflooded/releases)
 [![Tests](https://github.com/AussieIce/Dogflooded/actions/workflows/test.yml/badge.svg)](https://github.com/AussieIce/Dogflooded/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-green.svg)](#requirements)
 [![MCP Compatible](https://img.shields.io/badge/MCP-JSON--RPC%202.0-purple.svg)](#quickstart)
 
-Local, **zero-dependency** MCP server and Python/Node code-intelligence toolkit that cuts AI coding round-trips and read-token bloat via AST mapping, surgical symbol slicing, and rollbackable multi-file edits.
+Local, **zero-dependency** MCP server (`v1.2.0`) and Python/Node code-intelligence toolkit that cuts AI coding round-trips, input-token bloat, and edit output-token echoing via AST mapping, surgical symbol slicing, literal folding, session SHA-256 deduplication, and rollbackable multi-file edits.
 
 Works with **Antigravity**, **Claude Code**, **Claude Desktop**, **OpenAI Codex CLI**, and **Cursor**.
 
@@ -30,7 +31,7 @@ Works with **Antigravity**, **Claude Code**, **Claude Desktop**, **OpenAI Codex 
 
 ### v1.2.0 Compression Results (180-Entry Data + Logic Module)
 
-Measured on a realistic 3,559-token Python module with a 180-entry embedded lookup table and control flow (`scripts/vibe_slice.py`, `vibe_mcp_server.py`, `scripts/vibe_apply.py`):
+Measured on a 3,559-token Python module with a 180-entry embedded lookup table and control flow (`scripts/vibe_slice.py`, `vibe_mcp_server.py`, `scripts/vibe_apply.py`):
 
 | Operation | Prior (`v1.1.0`) | **`v1.2.0`** | Measured Reduction |
 | :--- | ---: | ---: | :--- |
@@ -39,12 +40,12 @@ Measured on a realistic 3,559-token Python module with a 180-entry embedded look
 | Repeat symbol slice in same session (unchanged) | 2,831 tok | **72 tok** (live SHA-256 dedup receipt) | **-97.5%** vs repeat slice (auto-invalidates on 1-byte edit) |
 | Edit tool-call **output** tokens (`target` vs `symbol`) | 5,675 output tok | **2,857 output tok** (`symbol` + `expect_sha256`) | **-49.7% expensive output tokens** |
 
-### Real Output Example
+### Real Output Example (`v1.2.0`)
 
 ```console
 $ python scripts/vibe.py slice vibe_mcp_server.py::_resolve_scripts_dir --raw-unredacted --no-telemetry
 
-=== vibe_mcp_server.py::_resolve_scripts_dir [L38-55] ===
+=== vibe_mcp_server.py::_resolve_scripts_dir [L38-55 | sha256=ce68a6a9df01] ===
   36| # ---------------------------------------------------------------------------
   37|
   38| def _resolve_scripts_dir() -> Path:
@@ -67,19 +68,19 @@ $ python scripts/vibe.py slice vibe_mcp_server.py::_resolve_scripts_dir --raw-un
   55|     return candidates[1]
   56|
   57|
-[vibe: ~262 tok vs ~16,124 raw | -98.4% | 1 file(s)]
+[vibe: ~268 tok vs ~11,217 raw | -97.6% | 1 file(s)]
 ```
 
 ---
 
 ## Core Tools vs. Optional Utilities
 
-The MCP server (`vibe_mcp_server.py`) exposes **6 tools** — 4 core code-intelligence/edit tools and 2 optional utilities:
+The MCP server (`vibe_mcp_server.py`, backed by `scripts/vibe_mcp_cache.py` and `scripts/vibe_mcp_schemas.py`) exposes **6 tools** — 4 core code-intelligence/edit tools and 2 optional utilities:
 
 ### Core Engine
 | Tool | Purpose |
 | :--- | :--- |
-| `vibe_orient` | AST symbol map, ranked context pack, call-graph trace, circular imports, hotspots, heuristic audit, and session SHA-256 deduplication |
+| `vibe_orient` | AST symbol map, ranked context pack, call-graph trace, circular imports, hotspots, heuristic audit, and live SHA-256 session dedup |
 | `vibe_slice` | Surgical multi-symbol / line-range extractor with `skeleton=true` literal folding (`>=10`-line arrays/dicts), batch `search_queries`, live SHA-256 session dedup, and `raw_unredacted=true` verbatim mode |
 | `vibe_edit_and_ship` | Atomic multi-file apply/undo (including zero-target AST `symbol` / `start_line`..`end_line` patching with `expect_sha256` guards) and dry-run-by-default codemods (`rename`, `strip-debug`, `replace`) |
 | `vibe_ship` | Verification gate (changed-files baseline), Git or Git-free semantic diff, `token_tree` repo breakdown, token meter, session handoff, and AST sharding (`--provider gemini\|claude\|openai`) |
@@ -92,17 +93,19 @@ The MCP server (`vibe_mcp_server.py`) exposes **6 tools** — 4 core code-intell
 
 ### Safety Defaults & Known Limits
 - **Dry-run codemods:** `rename`, `strip-debug`, and `replace` preview by default unless `apply=true` is explicitly passed.
+- **Optimistic edit guards:** Symbol and line-span edits accept `expect_sha256` (printed in every `vibe_slice` header) to abort safely if a file changed on disk.
 - **Process safety:** `vibe_run` kills timed-out process trees (`120s` default) and never inherits MCP stdin.
 - **Localhost probe guard:** `vibe_probe` blocks non-local hosts and remote redirects unless `--allow-remote` is passed.
+- **Hot-reloading:** Leaf command modules automatically reload on `mtime_ns` changes without restarting your IDE.
 - **Host approval preserved:** `rules/AGENTS.md` keeps shell commands and file edits on your host agent's built-in approval/sandbox tools.
-- **Honest limits:** The CWE audit and secret/injection scrubbers are regex heuristics (not full taint/dataflow analysis), and `vibe_mcp_server.py` handles requests synchronously.
+- **Honest limits:** The CWE audit and secret/injection scrubbers are regex heuristics (not full taint/dataflow analysis), `vibe_mcp_server.py` handles requests synchronously, and code slicing cannot shrink long uncompacted chat history or images.
 
 ---
 
 ## Requirements
 
 - **Python 3.10+** (standard library only — zero `pip` dependencies; tested in CI on Python 3.10 & 3.12 on Linux and Windows)
-- **Node.js 18+** *(optional)* — enables native TypeScript/JavaScript AST parsing via `scripts/vibe_ts_ast.mjs`
+- **Node.js 18+** *(optional)* — enables native TypeScript/JavaScript AST parsing via `scripts/vibe_ts_ast.mjs` (auto-skips `>2 MB` generated bundles)
 
 ---
 
@@ -119,6 +122,7 @@ See [`resources/external-clients.md`](resources/external-clients.md) for copy-pa
 ### CLI
 ```bash
 python scripts/vibe.py map .
+python scripts/vibe.py slice path/to/file.py::MyFunc --skeleton
 python scripts/vibe.py slice path/to/file.py::MyFunc --raw-unredacted
 python scripts/vibe.py split experiment . --provider claude
 ```

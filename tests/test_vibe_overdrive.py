@@ -405,6 +405,25 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             with mock.patch.dict(os.environ, {"VIBE_SCRIPTS_DIR": custom_scripts}):
                 self.assertEqual(mod._resolve_scripts_dir().resolve(), Path(custom_scripts).resolve())
 
+        # Leaf module hot-reload: editing a cached module on disk triggers reload on next _get_module()
+        with tempfile.TemporaryDirectory() as td_mod:
+            mod_name = "_vibe_hot_reload_probe_mod"
+            mod_file = Path(td_mod) / f"{mod_name}.py"
+            mod_file.write_text("VALUE = 1\n", encoding="utf-8")
+            sys.path.insert(0, td_mod)
+            try:
+                m1 = mod._get_module(mod_name)
+                self.assertEqual(m1.VALUE, 1)
+                mod_file.write_text("VALUE = 2\n", encoding="utf-8")
+                # Bump mtime explicitly so fast filesystems always observe a change
+                st = os.stat(mod_file)
+                os.utime(mod_file, ns=(st.st_atime_ns, st.st_mtime_ns + 2_000_000_000))
+                m2 = mod._get_module(mod_name)
+                self.assertEqual(m2.VALUE, 2)
+            finally:
+                sys.path.remove(td_mod)
+                sys.modules.pop(mod_name, None)
+
         with tempfile.TemporaryDirectory() as td:
             td_p = Path(td)
             (td_p / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
@@ -430,7 +449,42 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             )
             res = {json.loads(l)["id"]: json.loads(l)["result"] for l in p.stdout.splitlines() if l.strip()}
             self.assertEqual(res[1]["protocolVersion"], "2024-11-05")
+            self.assertEqual(res[1]["serverInfo"]["name"], "dogflooded")
             self.assertIn("def foo():", (td_p / "a.py").read_text(encoding="utf-8"))
+
+    def test_vibe_slice_batch_search_queries(self) -> None:
+        mod = _load_mcp_module()
+        with tempfile.TemporaryDirectory() as td:
+            td_p = Path(td)
+            (td_p / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+            (td_p / "alpha.py").write_text("def alpha_fn():\n    return 1\n", encoding="utf-8")
+            (td_p / "beta.py").write_text("def beta_fn():\n    return 2\n", encoding="utf-8")
+            out, is_err = mod._handle_vibe_slice(
+                {"root": td, "search_queries": ["alpha_fn", "beta_fn"], "defs_only": True, "budget": 800}
+            )
+            self.assertFalse(is_err)
+            self.assertIn("alpha_fn", out)
+            self.assertIn("beta_fn", out)
+
+    def test_ts_ast_skips_oversized_files(self) -> None:
+        import shutil
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        with tempfile.TemporaryDirectory() as td:
+            big = Path(td) / "bundle.js"
+            big.write_bytes(b"// " + b"x" * (2 * 1024 * 1024 + 128))
+            p = subprocess.run(
+                [node, str(SCRIPTS_DIR / "vibe_ts_ast.mjs"), "--lexer", str(big)],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(p.returncode, 0, msg=p.stderr)
+            data = json.loads(p.stdout)
+            entry = data["files"][str(big)]
+            self.assertEqual(entry["symbols"], [])
+            self.assertIn("skipped", entry)
 
     def test_vibe_run_argv_list_prevents_shell_injection(self) -> None:
         rc, out, _ = vibe_run.run_command_capture(

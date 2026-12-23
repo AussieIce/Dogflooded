@@ -45,7 +45,12 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                     "items": {"type": "string"},
                     "description": "Targets like ['src/auth.py::verify', 'src/api.py:10-40'].",
                 },
-                "search_query": {"type": "string", "description": "Code search query (runs vibe_search)."},
+                "search_query": {"type": "string", "description": "Single code search query (runs vibe_search)."},
+                "search_queries": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Batch multiple code search queries in 1 call (budget split evenly).",
+                },
                 "defs_only": {"type": "boolean", "default": False, "description": "Match definitions only in search."},
                 "with_imports": {"type": "boolean", "default": False, "description": "Prepend file import headers."},
                 "minify": {

@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Dict, List, Optional, Set, Tuple
 
 SERVER_NAME = "dogflooded"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.0.1"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_PROTOCOL_VERSIONS: Tuple[str, ...] = ("2024-11-05", "2025-03-26", "2025-06-18")
 
@@ -287,6 +287,20 @@ def _handle_vibe_slice(args: Dict[str, Any]) -> Tuple[str, bool]:
         targets = [raw_targets.strip()]
 
     search_query = str(args.get("search_query") or "").strip()
+    raw_queries = args.get("search_queries")
+    search_queries: List[str] = []
+    if search_query:
+        search_queries.append(search_query)
+    if isinstance(raw_queries, list):
+        for q in raw_queries:
+            qs = str(q).strip()
+            if qs and qs not in search_queries:
+                search_queries.append(qs)
+    elif isinstance(raw_queries, str) and raw_queries.strip():
+        qs = raw_queries.strip()
+        if qs not in search_queries:
+            search_queries.append(qs)
+
     defs_only = _as_bool(args.get("defs_only"), False)
     with_imports = _as_bool(args.get("with_imports"), False)
     minify = _as_bool(args.get("minify"), False)
@@ -294,8 +308,8 @@ def _handle_vibe_slice(args: Dict[str, Any]) -> Tuple[str, bool]:
     max_lines = _as_int(args.get("max_lines"), 160, min_val=10)
     budget = _as_int(args.get("budget"), 1200, min_val=100)
 
-    if not targets and not search_query:
-        return "Error: provide at least one of 'targets' (e.g. ['src/app.py::fn']) or 'search_query'.", True
+    if not targets and not search_queries:
+        return "Error: provide at least one of 'targets' (e.g. ['src/app.py::fn']), 'search_query', or 'search_queries'.", True
 
     sections: List[str] = []
     had_err = False
@@ -314,14 +328,16 @@ def _handle_vibe_slice(args: Dict[str, Any]) -> Tuple[str, bool]:
             had_err = True
         sections.append(_combine_output(out_s, err_s, "(empty slice)"))
 
-    if search_query:
-        s_argv = [search_query, root, "--budget", str(budget)]
-        if defs_only:
-            s_argv.append("--defs")
-        rc, out_s, err_s = _run_engine("vibe_search", s_argv)
-        if rc != 0:
-            had_err = True
-        sections.append(_combine_output(out_s, err_s, "(no matches)"))
+    if search_queries:
+        per_q_budget = max(100, budget // len(search_queries))
+        for q in search_queries:
+            s_argv = [q, root, "--budget", str(per_q_budget)]
+            if defs_only:
+                s_argv.append("--defs")
+            rc, out_s, err_s = _run_engine("vibe_search", s_argv)
+            if rc != 0:
+                had_err = True
+            sections.append(_combine_output(out_s, err_s, "(no matches)"))
 
     return "\n\n".join(s for s in sections if s), had_err
 

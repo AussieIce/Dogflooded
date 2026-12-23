@@ -34,6 +34,8 @@ _HOT_AUDIT_CACHE: Dict[Tuple[str, Tuple[str, ...]], Tuple[str, Tuple[int, str, s
 _HOT_ORIENT_CACHE: Dict[Tuple[str, str], Tuple[str, Tuple[str, bool]]] = {}
 
 _MODULES_CACHE: Dict[str, Any] = {}
+_MODULE_MTIMES: Dict[str, int] = {}
+_NON_RELOAD_MODULES: Set[str] = {"vibe_common", "vibe_map", "vibe_audit"}
 _HOOKS_INSTALLED: bool = False
 _ORIG_LOAD_OR_BUILD: Optional[Callable[..., Any]] = None
 _ORIG_LOAD_INDEX: Optional[Callable[..., Any]] = None
@@ -414,4 +416,22 @@ def _get_module(name: str) -> Any:
     if mod is None:
         mod = importlib.import_module(name)
         _MODULES_CACHE[name] = mod
+        mod_file = getattr(mod, "__file__", None)
+        if mod_file:
+            try:
+                _MODULE_MTIMES[name] = os.stat(mod_file).st_mtime_ns
+            except OSError:
+                pass
+        return mod
+    if name not in _NON_RELOAD_MODULES:
+        mod_file = getattr(mod, "__file__", None)
+        if mod_file:
+            try:
+                cur_mtime = os.stat(mod_file).st_mtime_ns
+                if _MODULE_MTIMES.get(name) != cur_mtime:
+                    mod = importlib.reload(mod)
+                    _MODULES_CACHE[name] = mod
+                    _MODULE_MTIMES[name] = cur_mtime
+            except OSError:
+                pass
     return mod

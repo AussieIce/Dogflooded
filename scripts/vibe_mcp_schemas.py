@@ -172,6 +172,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                         "ship",
                         "diff",
                         "snapshot",
+                        "token_tree",
                         "meter",
                         "handoff",
                         "split_shard",

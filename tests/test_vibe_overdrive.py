@@ -486,6 +486,46 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             self.assertEqual(entry["symbols"], [])
             self.assertIn("skipped", entry)
 
+    def test_token_tree_ranks_files_and_flags_large_ones(self) -> None:
+        mod = _load_mcp_module()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+            (root / "src").mkdir()
+            (root / "src" / "monster.py").write_text("def big():\n    return 1\n" * 400, encoding="utf-8")
+            (root / "src" / "tiny.py").write_text("x = 1\n", encoding="utf-8")
+            out, is_err = mod._handle_vibe_ship({"path": td, "action": "token_tree"})
+            self.assertFalse(is_err)
+            self.assertIn("# TOKEN TREE:", out)
+            self.assertIn("src/monster.py", out)
+            self.assertIn("[SLICE]", out)
+            self.assertLess(out.index("src/monster.py"), out.index("src/tiny.py"))
+
+    def test_vibe_run_folds_library_traceback_frames(self) -> None:
+        raw_tb = (
+            "Traceback (most recent call last):\n"
+            '  File "/app/src/handler.py", line 12, in handle\n'
+            "    return parse_payload(data)\n"
+            '  File "/usr/lib/python3.12/site-packages/pkg/core.py", line 88, in parse\n'
+            "    return inner(x)\n"
+            '  File "/usr/lib/python3.12/site-packages/pkg/sub.py", line 41, in inner\n'
+            "    raise ValueError('bad')\n"
+            "ValueError: bad\n"
+            "Error: boom\n"
+            "    at handleRequest (/app/src/server.js:10:5)\n"
+            "    at Layer.handle (/app/node_modules/express/lib/router/layer.js:95:5)\n"
+            "    at next (node:internal/process/task_queues:95:5)\n"
+        )
+        compressed, was_comp, meta = vibe_run.compress_output(raw_tb, mode="generic", exit_code=1)
+        self.assertTrue(was_comp)
+        self.assertEqual(meta.get("folded_frames"), 4)
+        self.assertIn("/app/src/handler.py", compressed)
+        self.assertIn("ValueError: bad", compressed)
+        self.assertIn("/app/src/server.js:10:5", compressed)
+        self.assertIn("library/internal frame", compressed)
+        self.assertNotIn("site-packages/pkg/core.py", compressed)
+        self.assertNotIn("node_modules/express", compressed)
+
     def test_vibe_run_argv_list_prevents_shell_injection(self) -> None:
         rc, out, _ = vibe_run.run_command_capture(
             [sys.executable, "-c", "import sys; print(sys.argv[1])", "safe & echo INJECTED"],

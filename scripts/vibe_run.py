@@ -1014,6 +1014,81 @@ def _guard_command_stdout(text: str) -> Tuple[str, int, int]:
     return out, redacted_count, inj_count
 
 
+_PY_FRAME_RE = re.compile(r'^\s*File "([^"]+)", line \d+')
+_JS_FRAME_RE = re.compile(r'^\s*at\s+.*(?:\(| )(?:node:|internal/|[^\s()]*node_modules[/\\])')
+_PY_LIB_MARKERS = (
+    "site-packages",
+    "dist-packages",
+    "<frozen ",
+    "/lib/python",
+    "\\lib\\python",
+    "unittest/case.py",
+    "unittest\\case.py",
+    "/_pytest/",
+    "\\_pytest\\",
+    "/pluggy/",
+    "\\pluggy\\",
+)
+
+
+def fold_library_frames(lines: List[str]) -> Tuple[List[str], int]:
+    """RTK-inspired stack-trace folding: collapse consecutive library/internal frames
+    in Python and JS/Node tracebacks while preserving all user-code frames and errors."""
+    out: List[str] = []
+    folded_total = 0
+    pending_lib = 0
+    i = 0
+    n = len(lines)
+
+    def _flush() -> None:
+        nonlocal pending_lib
+        if pending_lib > 0:
+            out.append("  ... ({} library/internal frame{} folded)".format(
+                pending_lib, "s" if pending_lib != 1 else ""
+            ))
+            pending_lib = 0
+
+    while i < n:
+        ln = lines[i]
+        m_py = _PY_FRAME_RE.match(ln)
+        if m_py:
+            fpath = m_py.group(1).lower()
+            if any(marker in fpath for marker in _PY_LIB_MARKERS):
+                pending_lib += 1
+                folded_total += 1
+                i += 1
+                # Skip the indented source snippet line (and optional caret line) right below a Python frame
+                while i < n and lines[i].startswith("    ") and not _PY_FRAME_RE.match(lines[i]):
+                    stripped = lines[i].strip()
+                    if stripped and not stripped.startswith(("Traceback ", "During handling ", "The above exception ")):
+                        i += 1
+                        if not set(stripped).issubset({"^", "~", " "}):
+                            # Only consume one code line + optional caret underline
+                            if i < n and lines[i].startswith("    ") and set(lines[i].strip()).issubset({"^", "~", " "}):
+                                i += 1
+                            break
+                    else:
+                        break
+                continue
+            _flush()
+            out.append(ln)
+            i += 1
+            continue
+
+        if _JS_FRAME_RE.match(ln):
+            pending_lib += 1
+            folded_total += 1
+            i += 1
+            continue
+
+        _flush()
+        out.append(ln)
+        i += 1
+
+    _flush()
+    return out, folded_total
+
+
 def compress_output(
     raw_text: str,
     mode: str = "auto",
@@ -1044,6 +1119,12 @@ def compress_output(
     if not lines:
         return "(no output)", False, meta
 
+    folded_frames = 0
+    if resolved_mode in ("test", "build", "generic"):
+        lines, folded_frames = fold_library_frames(lines)
+        if folded_frames:
+            meta["folded_frames"] = folded_frames
+
     if resolved_mode == "test":
         out_lines, comp, sub_meta = compress_test(lines, exit_code, max_lines, budget_tokens, keep_pass=keep_pass)
     elif resolved_mode == "build":
@@ -1058,6 +1139,8 @@ def compress_output(
         out_lines, comp, sub_meta = compress_generic(lines, exit_code, max_lines, budget_tokens)
 
     meta.update(sub_meta)
+    if folded_frames:
+        comp = True
     compressed_text = "\n".join(out_lines)
     # Mark compressed if ANSI/CR stripping alone shrank text meaningfully (>15%)
     if not comp and len(raw_text) > 200 and len(compressed_text) < len(raw_text) * 0.85:

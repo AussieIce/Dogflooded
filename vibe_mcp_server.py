@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Dict, List, Optional, Set, Tuple
 
 SERVER_NAME = "dogflooded"
-SERVER_VERSION = "1.0.1"
+SERVER_VERSION = "1.1.0"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_PROTOCOL_VERSIONS: Tuple[str, ...] = ("2024-11-05", "2025-03-26", "2025-06-18")
 
@@ -588,6 +588,59 @@ def _build_repo_snapshot(path_str: str) -> Tuple[str, bool]:
     return "\n".join(lines).strip(), False
 
 
+def _build_token_tree(path_str: str, top_n: int = 25) -> Tuple[str, bool]:
+    """Repomix-inspired token-count tree: rank largest directories and files by estimated tokens."""
+    root = Path(path_str).expanduser().resolve()
+    if not root.exists():
+        return "Error: path does not exist: {}".format(path_str), True
+    if root.is_file():
+        root = root.parent
+
+    file_rows: List[Tuple[int, str]] = []
+    dir_totals: Dict[str, Tuple[int, int]] = {}  # dir -> (tokens, count)
+    total_tok = 0
+
+    for fp in vibe_common.iter_source_files(root):
+        try:
+            size = fp.stat().st_size
+        except OSError:
+            continue
+        tok = max(1, int(round(size / 3.7))) if size > 0 else 0
+        rel = vibe_common.rel_posix(fp, root)
+        file_rows.append((tok, rel))
+        total_tok += tok
+        top_dir = rel.split("/", 1)[0] + "/" if "/" in rel else "./"
+        prev_tok, prev_cnt = dir_totals.get(top_dir, (0, 0))
+        dir_totals[top_dir] = (prev_tok + tok, prev_cnt + 1)
+
+    if not file_rows:
+        return "# TOKEN TREE: {} (0 source files)".format(root.name or str(root)), False
+
+    file_rows.sort(key=lambda x: (-x[0], x[1]))
+    dir_rows = sorted(dir_totals.items(), key=lambda kv: (-kv[1][0], kv[0]))
+
+    lines = [
+        "# TOKEN TREE: {} ({} files | ~{:,} tok total)".format(
+            root.name or str(root), len(file_rows), total_tok
+        ),
+        "## Top Directories",
+    ]
+    for dname, (dtok, dcnt) in dir_rows[:10]:
+        pct = (100.0 * dtok / total_tok) if total_tok else 0.0
+        lines.append("  {:<28s} {:>8,d} tok ({:>4.1f}% | {} files)".format(dname, dtok, pct, dcnt))
+
+    lines.append("## Top Files ([SLICE] = >1,500 tok, use vibe_slice instead of reading whole)")
+    for ftok, rel in file_rows[: max(5, top_n)]:
+        pct = (100.0 * ftok / total_tok) if total_tok else 0.0
+        tag = " [SLICE]" if ftok >= 1500 else ""
+        lines.append("  {:<42s} {:>8,d} tok ({:>4.1f}%){}".format(rel, ftok, pct, tag))
+
+    if len(file_rows) > top_n:
+        lines.append("  ... ({} smaller files omitted)".format(len(file_rows) - top_n))
+
+    return "\n".join(lines), False
+
+
 def _handle_vibe_ship(args: Dict[str, Any]) -> Tuple[str, bool]:
     path = str(args.get("path") or ".")
     action = str(args.get("action") or "ship").strip().lower()
@@ -617,6 +670,9 @@ def _handle_vibe_ship(args: Dict[str, Any]) -> Tuple[str, bool]:
 
     if action == "snapshot":
         return _build_repo_snapshot(path)
+
+    if action == "token_tree":
+        return _build_token_tree(path)
 
     if action == "meter":
         rc, out_s, err_s = _run_engine("vibe_state", ["meter", path, "--price-in", "{:.4f}".format(price_in)])

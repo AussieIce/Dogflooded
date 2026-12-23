@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import os
 import re
 import sys
@@ -453,6 +454,109 @@ def _analyze_block_comments(lines: List[str]) -> Set[int]:
     return pure_block_lines
 
 
+_CONTROL_FLOW_TOKS = (
+    "def ", "class ", "async ", "function ", "=>", "return ", "return;",
+    "if ", "if(", "elif ", "else:", "else {", "for ", "for(", "while ", "while(",
+    "switch ", "try:", "try {", "except ", "catch ", "import ", "export ",
+)
+
+
+def _analyze_python_large_literals(text: str, min_lines: int = 10) -> List[Tuple[int, int]]:
+    """Return outermost non-overlapping (start_line, end_line) spans of Python data literals >= min_lines."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return []
+
+    raw_spans: List[Tuple[int, int]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.List, ast.Dict, ast.Set, ast.Tuple)):
+            s = getattr(node, "lineno", None)
+            e = getattr(node, "end_lineno", None)
+            if s and e and (e - s + 1) >= min_lines:
+                raw_spans.append((s, e))
+        elif isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes)):
+            s = getattr(node, "lineno", None)
+            e = getattr(node, "end_lineno", None)
+            if s and e and (e - s + 1) >= min_lines:
+                raw_spans.append((s, e))
+
+    raw_spans.sort(key=lambda r: (r[0], -r[1]))
+    outer: List[Tuple[int, int]] = []
+    last_end = 0
+    for s, e in raw_spans:
+        if s > last_end:
+            outer.append((s, e))
+            last_end = e
+    return outer
+
+
+def _analyze_generic_large_literals(lines: List[str], min_lines: int = 12) -> List[Tuple[int, int]]:
+    """Return (start_line, end_line) spans of >= min_lines pure-data literal blocks in JS/TS/JSON/etc."""
+    spans: List[Tuple[int, int]] = []
+    run_start: Optional[int] = None
+    depth = 0
+    for idx, raw in enumerate(lines, start=1):
+        stripped = raw.strip()
+        opens = raw.count("[") + raw.count("{")
+        closes = raw.count("]") + raw.count("}")
+        has_code = any(tok in stripped for tok in _CONTROL_FLOW_TOKS)
+        if depth > 0 and not has_code:
+            if run_start is None:
+                run_start = idx - 1 if idx > 1 else idx
+        else:
+            if run_start is not None and (idx - 1 - run_start + 1) >= min_lines:
+                spans.append((run_start, idx - 1))
+            run_start = None
+        depth = max(0, depth + opens - closes)
+        if depth == 0 and run_start is not None:
+            if (idx - run_start + 1) >= min_lines:
+                spans.append((run_start, idx))
+            run_start = None
+    if run_start is not None and (len(lines) - run_start + 1) >= min_lines:
+        spans.append((run_start, len(lines)))
+    return spans
+
+
+def fold_literal_pairs(
+    pairs: List[Tuple[int, str]],
+    spans: List[Tuple[int, int]],
+    rel_path: str,
+    comment_prefix: str = "#",
+) -> List[Tuple[int, str]]:
+    """Collapse interior lines of large data literals while keeping head (2L) + tail (1L)."""
+    if not pairs or not spans:
+        return pairs
+    out: List[Tuple[int, str]] = []
+    emitted_span: Set[Tuple[int, int]] = set()
+    for ln, txt in pairs:
+        matched: Optional[Tuple[int, int]] = None
+        for s, e in spans:
+            if (s + 2) <= ln <= (e - 1):
+                matched = (s, e)
+                break
+        if matched is None:
+            out.append((ln, txt))
+            continue
+        if matched not in emitted_span:
+            emitted_span.add(matched)
+            s, e = matched
+            folded_n = max(1, (e - 1) - (s + 2) + 1)
+            indent = txt[: len(txt) - len(txt.lstrip(" \t"))]
+            marker = "{}... {} [{} literal lines L{}-{} folded; slice {}:{}-{} without skeleton to expand]".format(
+                indent, comment_prefix, folded_n, s + 2, e - 1, rel_path, s, e
+            )
+            out.append((s + 2, marker))
+    return out
+
+
+def _span_sha12(lines: List[str], start_1idx: int, end_1idx: int) -> str:
+    s = max(1, start_1idx)
+    e = min(len(lines), end_1idx)
+    canonical = "\n".join(lines[s - 1 : e])
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]
+
+
 def minify_pairs(
     pairs: List[Tuple[int, str]],
     lang: str,
@@ -598,6 +702,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Strip pure comments (preserving critical warnings/pragmas), collapse blank runs, and trim >2-line Python docstrings while preserving exact line numbers",
     )
     p.add_argument(
+        "--skeleton",
+        action="store_true",
+        help="Fold large multi-line data literals (>=10 lines) while keeping all signatures, control flow, and calls",
+    )
+    p.add_argument(
         "--raw-unredacted",
         action="store_true",
         help="Disable read-boundary secret redaction and prompt-injection tagging",
@@ -621,6 +730,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     file_cache: Dict[Path, Tuple[str, List[str]]] = {}
     minify_cache: Dict[Path, Tuple[str, Optional[Tuple[Dict[int, int], Set[int]]], Optional[Set[int]]]] = {}
+    literal_cache: Dict[Path, Tuple[List[Tuple[int, int]], str]] = {}
     imports_emitted: Set[Path] = set()
     touched_files: Dict[Path, int] = {}
     out_blocks: List[str] = []
@@ -637,16 +747,29 @@ def main(argv: Optional[List[str]] = None) -> int:
         touched_files[fpath] = len(text)
         return text, lines
 
-    def _prepare_pairs(fpath: Path, text: str, lines: List[str], pairs: List[Tuple[int, str]]) -> List[Tuple[int, str]]:
+    def _prepare_pairs(fpath: Path, text: str, lines: List[str], pairs: List[Tuple[int, str]], rel: str = "") -> List[Tuple[int, str]]:
+        res = pairs
+        if args.skeleton:
+            if fpath not in literal_cache:
+                lang = vc.detect_language(fpath)
+                if lang == "python":
+                    spans = _analyze_python_large_literals(text, min_lines=10)
+                    cpfx = "#"
+                else:
+                    spans = _analyze_generic_large_literals(lines, min_lines=12)
+                    cpfx = "#" if lang in _HASH_COMMENT_LANGS else "//"
+                literal_cache[fpath] = (spans, cpfx)
+            spans, cpfx = literal_cache[fpath]
+            res = fold_literal_pairs(res, spans, rel or fpath.name, comment_prefix=cpfx)
         if not args.minify:
-            return pairs
+            return res
         if fpath not in minify_cache:
             lang = vc.detect_language(fpath)
             py_info = _analyze_python_minify(text) if lang == "python" else None
             blk_info = _analyze_block_comments(lines) if lang in _BLOCK_COMMENT_LANGS else None
             minify_cache[fpath] = (lang, py_info, blk_info)
         lang, py_info, blk_info = minify_cache[fpath]
-        return minify_pairs(pairs, lang, py_analysis=py_info, block_comment_lines=blk_info)
+        return minify_pairs(res, lang, py_analysis=py_info, block_comment_lines=blk_info)
 
     def _maybe_imports(fpath: Path, text: str, lines: List[str], rel: str) -> None:
         if not args.with_imports or fpath in imports_emitted:
@@ -686,9 +809,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 _maybe_imports(fpath, text, lines, rel)
                 s = max(1, active_sym["start"] - pad)
                 e = min(len(lines), active_sym["end"] + pad)
-                pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e))
-                hdr = "=== {}::{} [L{}-{}] ===".format(rel, active_sym["qualname"], active_sym["start"], active_sym["end"])
-                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=args.minify)))
+                pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e), rel=rel)
+                sha12 = _span_sha12(lines, active_sym["start"], active_sym["end"])
+                hdr = "=== {}::{} [L{}-{} | sha256={}] ===".format(rel, active_sym["qualname"], active_sym["start"], active_sym["end"], sha12)
+                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton))))
             if len(hits) > 3:
                 others = ", ".join(
                     "{}::{}[L{}]".format(vc.rel_posix(p, root_dir), s["qualname"], s["start"])
@@ -721,9 +845,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             req_s, req_e = parsed["start"], parsed["end"]
             s = max(1, req_s - pad)
             e = min(len(lines), req_e + pad)
-            pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e))
-            hdr = "=== {} [L{}-{} of {}] ===".format(rel, req_s, req_e, len(lines))
-            out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=args.minify)))
+            pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e), rel=rel)
+            sha12 = _span_sha12(lines, req_s, min(len(lines), req_e))
+            hdr = "=== {} [L{}-{} of {} | sha256={}] ===".format(rel, req_s, req_e, len(lines), sha12)
+            out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton))))
 
         elif mode == "file_symbol":
             sym_query = parsed["symbol"]
@@ -739,9 +864,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             for sym in matches[:3]:
                 s = max(1, sym["start"] - pad)
                 e = min(len(lines), sym["end"] + pad)
-                pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e))
-                hdr = "=== {}::{} [L{}-{}] ===".format(rel, sym["qualname"], sym["start"], sym["end"])
-                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=args.minify)))
+                pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e), rel=rel)
+                sha12 = _span_sha12(lines, sym["start"], sym["end"])
+                hdr = "=== {}::{} [L{}-{} | sha256={}] ===".format(rel, sym["qualname"], sym["start"], sym["end"], sha12)
+                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton))))
 
         else:
             # Whole file target: full file if small, otherwise compact outline + head/tail preview
@@ -806,6 +932,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     extra_parts = ["{} file(s)".format(len(touched_files))]
     if args.minify:
         extra_parts.append("minified")
+    if args.skeleton:
+        extra_parts.append("skeleton")
     if guard_stats.get("redacted", 0) > 0:
         extra_parts.append("redacted={}".format(guard_stats["redacted"]))
     if guard_stats.get("injections", 0) > 0:

@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Dict, List, Optional, Set, Tuple
 
 SERVER_NAME = "dogflooded"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.2.0"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_PROTOCOL_VERSIONS: Tuple[str, ...] = ("2024-11-05", "2025-03-26", "2025-06-18")
 
@@ -123,6 +123,7 @@ from vibe_mcp_cache import (  # noqa: E402
     _HOT_FILE_SYMBOLS,
     _HOT_INDEX,
     _HOT_ORIENT_CACHE,
+    _SESSION_SENT_HASHES,
     _clone_index_result,
     _compute_dir_fingerprint,
     _get_module,
@@ -225,19 +226,33 @@ def _handle_vibe_orient(args: Dict[str, Any]) -> Tuple[str, bool]:
     include_cycles = _as_bool(args.get("include_cycles"), True)
     include_audit = _as_bool(args.get("include_audit"), True)
     budget = _as_int(args.get("budget"), 1800, min_val=200)
+    force_full = _as_bool(args.get("force_full"), False)
 
     target_p = Path(path).expanduser().resolve()
     orient_ckey: Optional[Tuple[str, str]] = None
     orient_fp = ""
+    args_sig = json.dumps(
+        [query, trace_symbol, depth, include_map, include_hotspots, include_cycles, include_audit, budget],
+        separators=(",", ":"),
+    )
     if target_p.exists():
         orient_fp = _compute_dir_fingerprint(target_p, include_vibe_config=True)
-        args_sig = json.dumps(
-            [query, trace_symbol, depth, include_map, include_hotspots, include_cycles, include_audit, budget],
-            separators=(",", ":"),
-        )
         orient_ckey = (_norm_key(target_p), args_sig)
         cached = _HOT_ORIENT_CACHE.get(orient_ckey)
         if orient_fp and cached is not None and cached[0] == orient_fp:
+            c_text, c_err = cached[1]
+            if not c_err:
+                c_sha = hashlib.sha256(c_text.encode("utf-8")).hexdigest()[:12]
+                c_tok = vibe_common.estimate_tokens(c_text)
+                okey = "{}|ORIENT|{}".format(_norm_key(target_p), args_sig)
+                if not force_full and c_tok >= 80 and _SESSION_SENT_HASHES.get(okey) == c_sha:
+                    return (
+                        "[ALREADY IN SESSION CONTEXT: vibe_orient sha256={} unchanged (~{:,} tok deduplicated) — pass force_full=true to re-emit]".format(
+                            c_sha, max(1, c_tok - 18)
+                        ),
+                        False,
+                    )
+                _SESSION_SENT_HASHES[okey] = c_sha
             return cached[1]
 
     # Fast single-engine direct paths
@@ -274,6 +289,80 @@ def _handle_vibe_orient(args: Dict[str, Any]) -> Tuple[str, bool]:
         if len(_HOT_ORIENT_CACHE) > 32:
             _HOT_ORIENT_CACHE.clear()
         _HOT_ORIENT_CACHE[orient_ckey] = (orient_fp, res)
+    if not res[1] and target_p.exists():
+        r_sha = hashlib.sha256(res[0].encode("utf-8")).hexdigest()[:12]
+        r_tok = vibe_common.estimate_tokens(res[0])
+        okey = "{}|ORIENT|{}".format(_norm_key(target_p), args_sig)
+        if not force_full and r_tok >= 80 and _SESSION_SENT_HASHES.get(okey) == r_sha:
+            return (
+                "[ALREADY IN SESSION CONTEXT: vibe_orient sha256={} unchanged (~{:,} tok deduplicated) — pass force_full=true to re-emit]".format(
+                    r_sha, max(1, r_tok - 18)
+                ),
+                False,
+            )
+        _SESSION_SENT_HASHES[okey] = r_sha
+    return res
+
+
+def _dedup_slice_blocks(root_key: str, flags_sig: str, text: str, force_full: bool) -> str:
+    """Session-level SHA-256 deduplication for unchanged >=60-token slice blocks."""
+    lines = text.splitlines()
+    if not lines:
+        return text
+    footer_lines: List[str] = []
+    if lines and lines[-1].startswith("[vibe:"):
+        footer_lines = [lines.pop()]
+
+    blocks: List[Tuple[str, List[str]]] = []
+    cur_hdr = ""
+    cur_body: List[str] = []
+    for ln in lines:
+        if ln.startswith("=== ") and ln.endswith(" ==="):
+            if cur_hdr or cur_body:
+                blocks.append((cur_hdr, cur_body))
+            cur_hdr = ln
+            cur_body = []
+        else:
+            cur_body.append(ln)
+    if cur_hdr or cur_body:
+        blocks.append((cur_hdr, cur_body))
+
+    out_chunks: List[str] = []
+    dedup_saved = 0
+    for hdr, body_lines in blocks:
+        while body_lines and body_lines[-1] == "":
+            body_lines.pop()
+        body_str = "\n".join(body_lines)
+        if not hdr or "NOT FOUND" in hdr or "BLOCKED" in hdr or not body_str.strip():
+            chunk = "\n".join([hdr] + body_lines) if hdr else body_str
+            if chunk:
+                out_chunks.append(chunk)
+            continue
+        body_tok = vibe_common.estimate_tokens(body_str)
+        body_sha = hashlib.sha256(body_str.encode("utf-8")).hexdigest()[:12]
+        hdr_id = hdr.split(" [", 1)[0]
+        dkey = "{}|SLICE|{}|{}".format(root_key, hdr_id, flags_sig)
+        if body_tok >= 60:
+            if not force_full and _SESSION_SENT_HASHES.get(dkey) == body_sha:
+                saved = max(1, body_tok - 16)
+                dedup_saved += saved
+                out_chunks.append(
+                    "{}\n  [ALREADY IN SESSION CONTEXT: sha256={} unchanged (~{:,} tok deduplicated) — pass force_full=true to re-emit]".format(
+                        hdr, body_sha, saved
+                    )
+                )
+                continue
+            if len(_SESSION_SENT_HASHES) > 4096:
+                _SESSION_SENT_HASHES.clear()
+            _SESSION_SENT_HASHES[dkey] = body_sha
+        out_chunks.append("\n".join([hdr, body_str]))
+
+    res = "\n\n".join(out_chunks)
+    if footer_lines:
+        ft = footer_lines[0]
+        if dedup_saved > 0 and ft.endswith("]"):
+            ft = ft[:-1] + " | session_dedup=-{:,} tok]".format(dedup_saved)
+        res = (res + "\n" + ft) if res else ft
     return res
 
 
@@ -304,7 +393,9 @@ def _handle_vibe_slice(args: Dict[str, Any]) -> Tuple[str, bool]:
     defs_only = _as_bool(args.get("defs_only"), False)
     with_imports = _as_bool(args.get("with_imports"), False)
     minify = _as_bool(args.get("minify"), False)
+    skeleton = _as_bool(args.get("skeleton"), False)
     raw_unredacted = _as_bool(args.get("raw_unredacted"), False)
+    force_full = _as_bool(args.get("force_full"), False)
     max_lines = _as_int(args.get("max_lines"), 160, min_val=10)
     budget = _as_int(args.get("budget"), 1200, min_val=100)
 
@@ -320,13 +411,23 @@ def _handle_vibe_slice(args: Dict[str, Any]) -> Tuple[str, bool]:
             argv.append("--with-imports")
         if minify:
             argv.append("--minify")
+        if skeleton:
+            argv.append("--skeleton")
         if raw_unredacted:
             argv.append("--raw-unredacted")
         argv.extend(targets)
         rc, out_s, err_s = _run_engine("vibe_slice", argv)
         if rc != 0:
             had_err = True
-        sections.append(_combine_output(out_s, err_s, "(empty slice)"))
+        slice_combined = _combine_output(out_s, err_s, "(empty slice)")
+        try:
+            rkey = _norm_key(Path(root).expanduser().resolve())
+        except OSError:
+            rkey = root
+        flags_sig = "{}{}{}{}{}".format(
+            int(with_imports), int(minify), int(skeleton), int(raw_unredacted), max_lines
+        )
+        sections.append(_dedup_slice_blocks(rkey, flags_sig, slice_combined, force_full=force_full))
 
     if search_queries:
         per_q_budget = max(100, budget // len(search_queries))

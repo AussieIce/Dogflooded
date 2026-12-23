@@ -26,6 +26,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 "include_cycles": {"type": "boolean", "default": True, "description": "Check circular internal imports."},
                 "include_audit": {"type": "boolean", "default": True, "description": "Run 17-class CWE/supply-chain audit."},
                 "budget": {"type": "integer", "default": 1800, "minimum": 200, "description": "Max output token budget."},
+                "force_full": {"type": "boolean", "default": False, "description": "Bypass session duplicate-output deduplication."},
             },
             "additionalProperties": False,
         },
@@ -58,10 +59,20 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                     "default": False,
                     "description": "Strip comments/blank runs; omit when preparing verbatim edit targets.",
                 },
+                "skeleton": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Fold large multi-line data literals (>=10 lines) while keeping all signatures, control flow, and calls.",
+                },
                 "raw_unredacted": {
                     "type": "boolean",
                     "default": False,
                     "description": "Disable secret redaction and injection tagging for exact verbatim edit targets.",
+                },
+                "force_full": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Bypass session unchanged-slice deduplication and re-emit full body.",
                 },
                 "max_lines": {"type": "integer", "default": 160, "minimum": 10, "description": "Max lines per slice."},
                 "budget": {"type": "integer", "default": 1200, "minimum": 100, "description": "Max token budget for search."},
@@ -82,7 +93,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 "edits": {
                     "type": "array",
                     "items": {"type": "object"},
-                    "description": "vibe_apply edit objects ({file, target/replace | ops | write | delete}).",
+                    "description": "vibe_apply edit objects ({file, symbol/replace | start_line+end_line/replace | target/replace | ops | write | delete, expect_sha256?}). Using 'symbol' or 'start_line'+'end_line' avoids echoing old code in output tokens.",
                 },
                 "codemod": {
                     "type": "object",

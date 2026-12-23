@@ -32,6 +32,8 @@ _HOT_DISK_VIEW: Dict[str, Tuple[str, Dict[str, Any]]] = {}
 _HOT_AUDIT_CACHE: Dict[Tuple[str, Tuple[str, ...]], Tuple[str, Tuple[int, str, str]]] = {}
 # Keyed by (target_key, args_json) -> (full_state_fp, (text, is_err))
 _HOT_ORIENT_CACHE: Dict[Tuple[str, str], Tuple[str, Tuple[str, bool]]] = {}
+# Session-level sent payload deduplication: dedup_key -> content_sha256_12
+_SESSION_SENT_HASHES: Dict[str, str] = {}
 
 _MODULES_CACHE: Dict[str, Any] = {}
 _MODULE_MTIMES: Dict[str, int] = {}
@@ -382,6 +384,7 @@ def _invalidate_repo_caches(path_str: str) -> None:
         _HOT_DISK_VIEW.clear()
         _HOT_AUDIT_CACHE.clear()
         _HOT_ORIENT_CACHE.clear()
+        _SESSION_SENT_HASHES.clear()
         return
 
     def _overlaps(k: str) -> bool:
@@ -409,6 +412,10 @@ def _invalidate_repo_caches(path_str: str) -> None:
     for ok in list(_HOT_ORIENT_CACHE.keys()):
         if _overlaps(ok[0]):
             _HOT_ORIENT_CACHE.pop(ok, None)
+    for sk in list(_SESSION_SENT_HASHES.keys()):
+        sk_root = sk.split("|", 1)[0]
+        if _overlaps(sk_root):
+            _SESSION_SENT_HASHES.pop(sk, None)
 
 
 def _get_module(name: str) -> Any:

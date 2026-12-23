@@ -14,9 +14,10 @@
   - Small files (<200 lines), configs, Markdown, images, PDFs, or audio/video.
 - **Exact minimal call shapes:**
   - `vibe_orient`: `{"path": "<repo>", "query": "<task>", "include_map": true, "include_audit": false, "include_cycles": false}`
-  - `vibe_slice` (find defs): `{"root": "<repo>", "search_query": "<symbol>", "defs_only": true}`
-  - `vibe_slice` (read symbols): `{"root": "<repo>", "targets": ["rel/file.py::FuncName"], "raw_unredacted": true}`
-  - `vibe_ship`: `{"path": "<repo>", "action": "meter"}` (or `"diff"`, `"ship"`, `"snapshot"`, `"memory_recall"`)
+  - `vibe_slice` (find defs / batch): `{"root": "<repo>", "search_queries": ["<sym1>", "<sym2>"], "defs_only": true}`
+  - `vibe_slice` (fast logic scan, folds >=10-line data arrays/dicts): `{"root": "<repo>", "targets": ["rel/file.py::FuncName"], "skeleton": true}`
+  - `vibe_slice` (exact verbatim edit target): `{"root": "<repo>", "targets": ["rel/file.py::FuncName"], "raw_unredacted": true}`
+  - `vibe_ship`: `{"path": "<repo>", "action": "token_tree"}` (or `"meter"`, `"diff"`, `"ship"`, `"snapshot"`, `"memory_recall"`)
 - **Shell commands and file edits go through the host's built-in tools** (terminal / file-edit tools) so approval and sandbox settings apply. Only use `vibe_run` or `vibe_edit_and_ship` when explicitly requested.
 - Codemods via `vibe_edit_and_ship` preview by default; pass `codemod.apply=true` only after reviewing the preview.
 - Never copy `[REDACTED]` lines or `minify=true` output into an edit target (pass `raw_unredacted: true` when preparing edits).

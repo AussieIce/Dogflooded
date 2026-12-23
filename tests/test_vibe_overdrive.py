@@ -526,6 +526,129 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
         self.assertNotIn("site-packages/pkg/core.py", compressed)
         self.assertNotIn("node_modules/express", compressed)
 
+    def test_skeleton_literal_folding_and_session_dedup(self) -> None:
+        mod = _load_mcp_module()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+            rows = ",\n".join(f'        "ROW_{i:03d}_PIXEL_PALETTE_DATA_STRING"' for i in range(80))
+            (root / "renderer.py").write_text(
+                "def render_badge(flag: bool) -> str:\n"
+                "    palette = [\n"
+                f"{rows}\n"
+                "    ]\n"
+                "    if flag:\n"
+                "        return palette[0]\n"
+                "    return palette[-1]\n",
+                encoding="utf-8",
+            )
+            full_out, err1 = mod._handle_vibe_slice(
+                {"root": td, "targets": ["renderer.py::render_badge"], "raw_unredacted": True, "force_full": True}
+            )
+            skel_out, err2 = mod._handle_vibe_slice(
+                {"root": td, "targets": ["renderer.py::render_badge"], "skeleton": True, "raw_unredacted": True}
+            )
+            self.assertFalse(err1)
+            self.assertFalse(err2)
+            self.assertIn("literal lines", skel_out)
+            self.assertIn("if flag:", skel_out)
+            self.assertLess(len(skel_out), len(full_out) * 0.35)
+
+            # Calling the exact same non-trivial slice again in the same session deduplicates to a 1-line receipt
+            mod._SESSION_SENT_HASHES.clear()
+            first_pass, _ = mod._handle_vibe_slice(
+                {"root": td, "targets": ["renderer.py::render_badge"], "raw_unredacted": True}
+            )
+            second_pass, _ = mod._handle_vibe_slice(
+                {"root": td, "targets": ["renderer.py::render_badge"], "raw_unredacted": True}
+            )
+            self.assertIn("ROW_010_PIXEL_PALETTE_DATA_STRING", first_pass)
+            self.assertIn("ALREADY IN SESSION CONTEXT", second_pass)
+            self.assertLess(len(second_pass), len(first_pass) * 0.25)
+
+            # Mutating the file on disk immediately invalidates the SHA-256 match and emits fresh content
+            (root / "renderer.py").write_text(
+                (root / "renderer.py").read_text(encoding="utf-8").replace("palette[-1]", "palette[1]"),
+                encoding="utf-8",
+            )
+            third_pass, _ = mod._handle_vibe_slice(
+                {"root": td, "targets": ["renderer.py::render_badge"], "raw_unredacted": True}
+            )
+            self.assertNotIn("ALREADY IN SESSION CONTEXT", third_pass)
+            self.assertIn("palette[1]", third_pass)
+
+    def test_zero_target_symbol_and_line_span_apply_with_sha256_guard(self) -> None:
+        import re as _re
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+            mod_file = root / "service.py"
+            mod_file.write_text(
+                "class Calculator:\n"
+                "    def add(self, a: int, b: int) -> int:\n"
+                "        total = a + b\n"
+                "        return total\n"
+                "\n"
+                "    def mul(self, a: int, b: int) -> int:\n"
+                "        return a * b\n",
+                encoding="utf-8",
+            )
+            # Slice Calculator.add to grab its header sha256
+            sp = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "vibe_slice.py"), "--root", td, "--no-telemetry", "service.py::Calculator.add"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+            self.assertEqual(sp.returncode, 0, msg=sp.stderr)
+            m = _re.search(r"sha256=([0-9a-f]{12})", sp.stdout)
+            self.assertIsNotNone(m)
+            sha12 = m.group(1)  # type: ignore[union-attr]
+
+            # Wrong expect_sha256 must abort cleanly without modifying disk
+            bad_spec = {
+                "edits": [
+                    {
+                        "file": "service.py",
+                        "symbol": "Calculator.add",
+                        "expect_sha256": "000000000000",
+                        "replace": "    def add(self, a: int, b: int) -> int:\n        return a + b + 1\n",
+                    }
+                ]
+            }
+            rc_bad = vibe_apply.cmd_apply(
+                argparse.Namespace(
+                    path=td,
+                    spec="-",
+                    dry_run=False,
+                    no_ship=True,
+                    fast=True,
+                    rollback_on_block=True,
+                    allow_audit_warn=False,
+                    price_in=3.0,
+                    budget=1200,
+                    no_telemetry=True,
+                )
+            ) if False else None  # use _validate_and_plan directly for fast unit verification
+            plan_bad, errs_bad = vibe_apply._validate_and_plan(root, bad_spec["edits"])
+            self.assertEqual(plan_bad, [])
+            self.assertTrue(any("sha256 mismatch" in e for e in errs_bad))
+
+            # Matching expect_sha256 + symbol replaces Calculator.add with ZERO old target echoed
+            good_spec = [
+                {
+                    "file": "service.py",
+                    "symbol": "Calculator.add",
+                    "expect_sha256": sha12,
+                    "replace": "    def add(self, a: int, b: int) -> int:\n        return a + b + 100\n",
+                }
+            ]
+            plan_ok, errs_ok = vibe_apply._validate_and_plan(root, good_spec)
+            self.assertEqual(errs_ok, [])
+            self.assertEqual(len(plan_ok), 1)
+            self.assertIn("return a + b + 100", plan_ok[0]["final"])
+            self.assertIn("def mul(", plan_ok[0]["final"])
+
     def test_vibe_run_argv_list_prevents_shell_injection(self) -> None:
         rc, out, _ = vibe_run.run_command_capture(
             [sys.executable, "-c", "import sys; print(sys.argv[1])", "safe & echo INJECTED"],

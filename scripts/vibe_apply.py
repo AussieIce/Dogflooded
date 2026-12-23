@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import difflib
+import hashlib
 import io
 import json
 import os
@@ -142,6 +143,115 @@ def _count_line_delta(old_text: Optional[str], new_text: Optional[str]) -> Tuple
             removed += i2 - i1
             added += j2 - j1
     return added, removed
+
+
+def _apply_line_span_replace(
+    content: str,
+    start_line: int,
+    end_line: int,
+    replace: str,
+    expect_sha256: Optional[str] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Replace 1-indexed inclusive [start_line..end_line] without echoing target text."""
+    if not isinstance(replace, str):
+        return None, "replace must be a string"
+    if not isinstance(start_line, int) or not isinstance(end_line, int):
+        return None, "start_line and end_line must be integers"
+    use_crlf = "\r\n" in content
+    had_trailing_nl = content.endswith("\n")
+    norm_lines = content.replace("\r\n", "\n").split("\n")
+    if had_trailing_nl and norm_lines and norm_lines[-1] == "":
+        norm_lines.pop()
+    total = len(norm_lines)
+    if start_line < 1 or end_line < start_line or end_line > total:
+        return None, "line span {}-{} out of range (1..{})".format(start_line, end_line, total)
+    if expect_sha256:
+        exp = str(expect_sha256).strip().lower()
+        canonical = "\n".join(norm_lines[start_line - 1 : end_line])
+        actual = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        if not actual.startswith(exp):
+            return None, "sha256 mismatch on L{}-{} (expected {}, actual {})".format(
+                start_line, end_line, exp, actual[:12]
+            )
+    rep_norm = replace.replace("\r\n", "\n")
+    if rep_norm.endswith("\n"):
+        rep_lines = rep_norm[:-1].split("\n") if rep_norm[:-1] != "" else [""]
+        if replace == "":
+            rep_lines = []
+    else:
+        rep_lines = rep_norm.split("\n") if rep_norm != "" else []
+    new_lines = norm_lines[: start_line - 1] + rep_lines + norm_lines[end_line:]
+    sep = "\r\n" if use_crlf else "\n"
+    joined = sep.join(new_lines)
+    if had_trailing_nl and (new_lines or replace.endswith("\n")):
+        joined += sep
+    return joined, None
+
+
+def _apply_symbol_replace(
+    fpath: Path,
+    root_resolved: Path,
+    content: str,
+    symbol_name: str,
+    replace: str,
+    expect_sha256: Optional[str] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Replace an AST symbol (function, class, or Class.method) by name with zero target echoing."""
+    if not isinstance(symbol_name, str) or not symbol_name.strip():
+        return None, "symbol must be a non-empty string"
+    try:
+        import vibe_slice as _vs
+    except ImportError as exc:
+        return None, "vibe_slice unavailable for symbol patching: {}".format(exc)
+    norm_text = content.replace("\r\n", "\n")
+    matches, available = _vs.find_symbol_in_file(fpath, root_resolved, norm_text, symbol_name.strip())
+    if not matches:
+        hint = ", ".join(available[:8]) if available else "no symbols parsed"
+        return None, "symbol {!r} not found (available: {})".format(symbol_name, hint)
+    if len(matches) > 1:
+        spans = ", ".join("{}[L{}-{}]".format(m.get("qualname"), m.get("start"), m.get("end")) for m in matches[:5])
+        return None, "ambiguous symbol {!r} ({} matches: {})".format(symbol_name, len(matches), spans)
+    sym = matches[0]
+    return _apply_line_span_replace(
+        content,
+        int(sym["start"]),
+        int(sym["end"]),
+        replace,
+        expect_sha256=expect_sha256,
+    )
+
+
+def _apply_single_op_dict(
+    fpath: Path,
+    root_resolved: Path,
+    content: str,
+    op: Dict[str, Any],
+) -> Tuple[Optional[str], Optional[str]]:
+    """Dispatch a single edit dict (symbol, start_line/end_line, or target/replace)."""
+    if "symbol" in op:
+        if "replace" not in op:
+            return None, "'symbol' edit requires 'replace'"
+        return _apply_symbol_replace(
+            fpath,
+            root_resolved,
+            content,
+            op["symbol"],
+            op["replace"],
+            expect_sha256=op.get("expect_sha256"),
+        )
+    if "start_line" in op or "end_line" in op:
+        if "start_line" not in op or "end_line" not in op or "replace" not in op:
+            return None, "line-span edit requires 'start_line', 'end_line', and 'replace'"
+        return _apply_line_span_replace(
+            content,
+            op["start_line"],
+            op["end_line"],
+            op["replace"],
+            expect_sha256=op.get("expect_sha256"),
+        )
+    if "target" in op and "replace" in op:
+        return _apply_single_replace(content, op["target"], op["replace"], bool(op.get("all", False)))
+    return None, "requires ('symbol' + 'replace'), ('start_line' + 'end_line' + 'replace'), or ('target' + 'replace')"
 
 
 def _apply_single_replace(
@@ -293,20 +403,22 @@ def _validate_and_plan(
 
         rel = vibe_common.rel_posix(fpath, root_resolved)
 
-        has_target = "target" in entry or "replace" in entry
+        has_symbol = "symbol" in entry
+        has_span = "start_line" in entry or "end_line" in entry
+        has_target = ("target" in entry) or ("replace" in entry and not has_symbol and not has_span)
         has_ops = "ops" in entry
         has_write = "write" in entry
         has_delete = bool(entry.get("delete"))
 
-        mode_count = sum(1 for flag in (has_target, has_ops, has_write, has_delete) if flag)
+        mode_count = sum(1 for flag in (has_symbol, has_span, has_target, has_ops, has_write, has_delete) if flag)
         if mode_count == 0:
             errors.append(
-                "{}: must specify one of target/replace, ops, write, or delete".format(rel)
+                "{}: must specify one of symbol/replace, start_line..end_line/replace, target/replace, ops, write, or delete".format(rel)
             )
             continue
         if mode_count > 1:
             errors.append(
-                "{}: conflicting actions (use only one of target/replace, ops, write, delete)".format(
+                "{}: conflicting actions (use only one edit mode per entry)".format(
                     rel
                 )
             )
@@ -338,14 +450,11 @@ def _validate_and_plan(
             errors.append("{}: file does not exist".format(rel))
             continue
 
-        if has_target:
-            if "target" not in entry or "replace" not in entry:
+        if has_symbol or has_span or has_target:
+            if has_target and ("target" not in entry or "replace" not in entry):
                 errors.append("{}: both 'target' and 'replace' are required".format(rel))
                 continue
-            replace_all = bool(entry.get("all", False))
-            updated, err = _apply_single_replace(
-                cur_text, entry["target"], entry["replace"], replace_all
-            )
+            updated, err = _apply_single_op_dict(fpath, root_resolved, cur_text, entry)
             if err is not None:
                 errors.append("{}: {}".format(rel, err))
                 continue
@@ -361,16 +470,13 @@ def _validate_and_plan(
             working = cur_text
             op_failed = False
             for op_idx, op in enumerate(ops, start=1):
-                if not isinstance(op, dict) or "target" not in op or "replace" not in op:
+                if not isinstance(op, dict):
                     errors.append(
-                        "{} [op #{}]: requires 'target' and 'replace'".format(rel, op_idx)
+                        "{} [op #{}]: op must be a dict".format(rel, op_idx)
                     )
                     op_failed = True
                     break
-                replace_all = bool(op.get("all", False))
-                updated, err = _apply_single_replace(
-                    working, op["target"], op["replace"], replace_all
-                )
+                updated, err = _apply_single_op_dict(fpath, root_resolved, working, op)
                 if err is not None:
                     errors.append("{} [op #{}]: {}".format(rel, op_idx, err))
                     op_failed = True

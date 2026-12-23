@@ -2170,6 +2170,8 @@ function parseWithNodeLexer(filePath, source) {
 // File Batch Runner & CLI Entry Point
 // ---------------------------------------------------------------------------
 
+const MAX_FILE_BYTES = 2 * 1024 * 1024;
+
 function parseFiles(rootDir, filePaths, forceLexer, inlineSources) {
   const ts = resolveTypeScript(rootDir, forceLexer);
   const parserName = ts ? 'typescript' : 'node-lexer';
@@ -2177,10 +2179,22 @@ function parseFiles(rootDir, filePaths, forceLexer, inlineSources) {
 
   for (const rawPath of filePaths) {
     try {
-      const source =
-        inlineSources && Object.prototype.hasOwnProperty.call(inlineSources, rawPath)
-          ? String(inlineSources[rawPath])
-          : fs.readFileSync(rawPath, 'utf8');
+      let source;
+      if (inlineSources && Object.prototype.hasOwnProperty.call(inlineSources, rawPath)) {
+        source = String(inlineSources[rawPath]);
+      } else {
+        const st = fs.statSync(rawPath);
+        if (st.size > MAX_FILE_BYTES) {
+          results[rawPath] = {
+            symbols: [],
+            imports: [],
+            calls: {},
+            skipped: `file exceeds ${MAX_FILE_BYTES} bytes`,
+          };
+          continue;
+        }
+        source = fs.readFileSync(rawPath, 'utf8');
+      }
       results[rawPath] = ts
         ? parseWithTypeScript(ts, rawPath, source)
         : parseWithNodeLexer(rawPath, source);

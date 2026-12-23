@@ -865,7 +865,7 @@ def run_trace(
     raw_chars = int(idx_meta.get("raw_chars", 0))
     if not records:
         msg = "# TRACE: {} (0 files indexed)\nNo source files found.".format(symbol)
-        return msg, {"raw_chars": raw_chars, "extra": "0 files"}, 1
+        return msg, {"raw_chars": len(msg), "extra": "0 files"}, 1
 
     graph = build_call_graph(target_dir, records, dep_graph)
     targets = _find_target_symbols(symbol, graph)
@@ -873,7 +873,7 @@ def run_trace(
         msg = "# TRACE: {} ({} files indexed)\nSymbol not found: `{}`".format(
             symbol, len(records), symbol
         )
-        return msg, {"raw_chars": raw_chars, "extra": "not found"}, 1
+        return msg, {"raw_chars": len(msg), "extra": "not found"}, 1
 
     budget = max(220, budget)
     avail = max(180, budget - 28)
@@ -1530,11 +1530,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     stats = vc.record_telemetry(
         "vibe_graph",
-        meta.get("raw_chars", 0),
+        len(out_text) if rc != 0 else meta.get("raw_chars", 0),
         len(out_text),
         root=repo_root,
         detail=detail,
-        persist=not args.no_telemetry,
+        persist=(not args.no_telemetry) and (rc == 0),
     )
     print(out_text)
     print(vc.format_savings_footer(stats, extra=meta.get("extra", "")))

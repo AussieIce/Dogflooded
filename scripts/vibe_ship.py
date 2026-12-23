@@ -251,6 +251,8 @@ def _format_diff_gate_findings(
             )
         )
 
+    changed_files = [str(r.get("path", "")) for r in kept_files if r.get("path")]
+
     if secrets:
         return {
             "status": "FAIL",
@@ -260,6 +262,7 @@ def _format_diff_gate_findings(
             ),
             "details": _dedupe_lines(details, max_items=12),
             "raw_chars": raw_chars,
+            "changed_files": changed_files,
         }
 
     if debugs or markers or blast_hits:
@@ -278,6 +281,7 @@ def _format_diff_gate_findings(
             ),
             "details": _dedupe_lines(details, max_items=10),
             "raw_chars": raw_chars,
+            "changed_files": changed_files,
         }
 
     return {
@@ -288,6 +292,7 @@ def _format_diff_gate_findings(
         ),
         "details": [],
         "raw_chars": raw_chars,
+        "changed_files": changed_files,
     }
 
 
@@ -337,7 +342,8 @@ def _run_diff_audit_gate(
                     res["baseline_file_count"]
                 ),
                 "details": [],
-                "raw_chars": max(200, res["baseline_file_count"] * 80),
+                "raw_chars": int(res.get("raw_chars", 0)),
+                "changed_files": None,
             }
         kept_snap = res["file_records"]
         if not kept_snap:
@@ -346,7 +352,8 @@ def _run_diff_audit_gate(
                 "blocked_count": 0,
                 "summary_line": "- diff/audit: CLEAN (git-free snapshot, 0 changed files)",
                 "details": [],
-                "raw_chars": max(200, int(res.get("raw_chars", 0))),
+                "raw_chars": int(res.get("raw_chars", 0)),
+                "changed_files": [],
             }
         return _format_diff_gate_findings(
             kept_files=kept_snap,
@@ -435,6 +442,7 @@ def _run_diff_audit_gate(
             "summary_line": "- diff/audit: CLEAN ({}, 0 changed files{})".format(mode_label, extra),
             "details": [],
             "raw_chars": raw_chars,
+            "changed_files": [],
         }
 
     all_events: List[Dict[str, Any]] = []
@@ -932,12 +940,24 @@ def main(argv: Optional[List[str]] = None) -> int:
     total_issues = sum(int(g.get("blocked_count", 0)) for g in gates)
     elapsed = time.monotonic() - t0
 
-    # Estimate raw baseline chars vs ship-gate output and persist telemetry
+    # Estimate raw baseline chars vs ship-gate output and persist telemetry.
+    # Scope the baseline to the actually changed files + verify command output when
+    # diff_gate tracked a diff; only fall back to 1x full repo on initial baseline
+    # creation or when diff tracking was skipped.
     total_raw_chars = sum(int(g.get("raw_chars", 0)) for g in gates)
-    # Diff/cycles/audit gates all scan the same source files; cap their combined
-    # baseline at one full read of the repo (plus verify command output).
     _verify_raw = int(verify_gate.get("raw_chars", 0))
-    if total_source_bytes:
+    _changed_files = diff_gate.get("changed_files")
+    if isinstance(_changed_files, list):
+        _changed_bytes = 0
+        for _rel in _changed_files:
+            try:
+                _p = (root / _rel).resolve()
+                if _p.is_file():
+                    _changed_bytes += _p.stat().st_size
+            except OSError:
+                continue
+        total_raw_chars = min(total_raw_chars, _changed_bytes + _verify_raw)
+    elif total_source_bytes:
         total_raw_chars = min(total_raw_chars, int(total_source_bytes) + _verify_raw)
     placeholder_meter = _build_meter_line(root, args.price_in)
     prelim_report = _render_report(

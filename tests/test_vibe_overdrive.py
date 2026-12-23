@@ -278,6 +278,44 @@ class TestMeterAndSplit(unittest.TestCase):
             self.assertGreaterEqual(len(ship_entries), 2)
             self.assertEqual(ship_entries[-1]["saved_tokens"], 0)
 
+    def test_vibe_ship_scopes_baseline_to_changed_files_only(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+            # Large unchanged file (~30 KB) + tiny file we edit later
+            (root / "big_unchanged.py").write_text("def noop(x):\n    return x\n" * 1000, encoding="utf-8")
+            small = root / "small.py"
+            small.write_text("def hi():\n    return 1\n", encoding="utf-8")
+            cmd = [sys.executable, str(SCRIPTS_DIR / "vibe_ship.py"), str(root), "--fast"]
+            p1 = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            self.assertEqual(p1.returncode, 0, msg=p1.stderr)
+            # Now edit only small.py (1 line) -> baseline must NOT re-credit big_unchanged.py
+            small.write_text("def hi():\n    return 2\n", encoding="utf-8")
+            p2 = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            self.assertEqual(p2.returncode, 0, msg=p2.stderr)
+            tel_lines = (root / ".vibe" / "telemetry.jsonl").read_text(encoding="utf-8").splitlines()
+            ship_entries = [json.loads(ln) for ln in tel_lines if '"vibe_ship"' in ln]
+            self.assertGreaterEqual(len(ship_entries), 2)
+            # big_unchanged.py is ~27,000 bytes (~7,300 tok); changed-only run must be far below that
+            self.assertLess(ship_entries[-1]["raw_tokens"], 1500)
+
+    def test_vibe_graph_failed_trace_logs_zero_savings(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+            (root / "mod.py").write_text("def real_fn():\n    return 42\n" * 50, encoding="utf-8")
+            p = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "vibe_graph.py"), "trace", "DoesNotExistSymbol", str(root)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(p.returncode, 1)
+            tel = root / ".vibe" / "telemetry.jsonl"
+            if tel.exists():
+                entries = [json.loads(ln) for ln in tel.read_text(encoding="utf-8").splitlines() if '"vibe_graph"' in ln]
+                self.assertEqual(entries, [])
+
 
 class TestRunProbeSliceAndMCP(unittest.TestCase):
     def test_vibe_run_timeout_kills_process(self) -> None:

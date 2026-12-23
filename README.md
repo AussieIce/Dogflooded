@@ -16,13 +16,15 @@ Works with **Antigravity**, **Claude Code**, **Claude Desktop**, **OpenAI Codex 
 
 ## Realistic Benchmark (Not a Full-Repo Strawman)
 
-**Task:** Locate and inspect `cmd_undo` and `_restore_from_snapshot_data` across `scripts/vibe_apply.py` and `scripts/vibe_codemod.py` (2,274 lines total in this repo).
+**Task:** Locate and inspect `cmd_undo` and `_restore_from_snapshot_data` across `scripts/vibe_apply.py` and `scripts/vibe_codemod.py` (2,488 lines total in this repo).
 
 | Approach | Tool Calls | Context Tokens | vs. Full Files | vs. Careful Partial Reads |
 | :--- | ---: | ---: | ---: | ---: |
-| Reading both files in full | 2 | 22,192 | baseline | — |
-| Careful agent (`grep` + 3 manual line-range reads, 205 lines) | 4 | 1,946 | -91.2% | baseline |
-| **Dogflooded** (`search --defs` + 1 multi-symbol `slice`) | **2** | **1,754** | **-92.1%** | **-9.9% & 2× fewer round-trips** |
+| Reading both files in full | 2 | 23,404 | baseline | — |
+| Careful agent (`grep` + 3 manual line-range reads, 205 lines) | 4 | 1,946 | -91.7% | baseline |
+| **Dogflooded `v1.2`** (`search_queries` + `slice --raw-unredacted`) | **2** | **1,440** | **-93.8%** | **-26.0% & 2× fewer round-trips** |
+| **Dogflooded `v1.2`** (`search_queries` + `slice --skeleton --minify`) | **2** | **1,361** | **-94.2%** | **-30.1% & 2× fewer round-trips** |
+| **Dogflooded `v1.2`** repeat slice in same session (live SHA-256 dedup) | **1** | **138** | **-99.4%** | **-92.9%** (unchanged bytes) |
 
 > **What this actually saves:** Against a naive agent that reads whole files, savings are large (~80–95%). Against a careful agent already using grep, partial reads, and prompt caching, the main wins are **fewer tool round-trips**, **exact AST boundaries**, **data-literal folding**, **session-level deduplication**, and **eliminating `target` echoing in edit output tokens**.
 

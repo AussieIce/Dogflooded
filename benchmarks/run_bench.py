@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Reproducible 1-command token benchmark for Dogflooded.
+
+Usage:
+  python benchmarks/run_bench.py                 # Reproduce README benchmarks on this repo
+  python benchmarks/run_bench.py /path/to/repo   # Benchmark Dogflooded on your own repo
+  python benchmarks/run_bench.py --json          # Emit machine-readable JSON
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+if str(REPO_ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "scripts"))
+
+import vibe_common as vc  # noqa: E402
+import vibe_map as vm  # noqa: E402
+import vibe_mcp_server as srv  # noqa: E402
+
+
+def bench_self_realistic() -> Dict[str, Any]:
+    """Reproduce the README Realistic Benchmark on scripts/vibe_apply.py + scripts/vibe_codemod.py."""
+    f1 = (REPO_ROOT / "scripts" / "vibe_apply.py").read_text(encoding="utf-8")
+    f2 = (REPO_ROOT / "scripts" / "vibe_codemod.py").read_text(encoding="utf-8")
+    total_lines = len(f1.splitlines()) + len(f2.splitlines())
+    full_tok = vc.estimate_tokens(f1) + vc.estimate_tokens(f2)
+
+    srv._SESSION_SENT_HASHES.clear()
+    q_out, _ = srv._handle_vibe_slice(
+        {
+            "root": str(REPO_ROOT),
+            "search_queries": ["cmd_undo", "_restore_from_snapshot_data"],
+            "defs_only": True,
+            "budget": 600,
+        }
+    )
+    q_tok = vc.estimate_tokens(q_out)
+
+    s_raw, _ = srv._handle_vibe_slice(
+        {
+            "root": str(REPO_ROOT),
+            "targets": [
+                "scripts/vibe_apply.py::_restore_from_snapshot_data",
+                "scripts/vibe_codemod.py::cmd_undo",
+            ],
+            "raw_unredacted": True,
+            "force_full": True,
+        }
+    )
+    raw_2call_tok = q_tok + vc.estimate_tokens(s_raw)
+
+    srv._SESSION_SENT_HASHES.clear()
+    s_skel, _ = srv._handle_vibe_slice(
+        {
+            "root": str(REPO_ROOT),
+            "targets": [
+                "scripts/vibe_apply.py::_restore_from_snapshot_data",
+                "scripts/vibe_codemod.py::cmd_undo",
+            ],
+            "skeleton": True,
+            "minify": True,
+        }
+    )
+    skel_2call_tok = q_tok + vc.estimate_tokens(s_skel)
+
+    s_rep, _ = srv._handle_vibe_slice(
+        {
+            "root": str(REPO_ROOT),
+            "targets": [
+                "scripts/vibe_apply.py::_restore_from_snapshot_data",
+                "scripts/vibe_codemod.py::cmd_undo",
+            ],
+            "skeleton": True,
+            "minify": True,
+        }
+    )
+    rep_tok = vc.estimate_tokens(s_rep)
+
+    return {
+        "name": "realistic_two_file_lookup",
+        "files": ["scripts/vibe_apply.py", "scripts/vibe_codemod.py"],
+        "total_lines": total_lines,
+        "full_files_tokens": full_tok,
+        "careful_partial_baseline_tokens": 1946,
+        "batch_search_tokens": q_tok,
+        "verbatim_2call_tokens": raw_2call_tok,
+        "skeleton_minify_2call_tokens": skel_2call_tok,
+        "session_dedup_repeat_tokens": rep_tok,
+    }
+
+
+def bench_v12_data_module() -> Dict[str, Any]:
+    """Reproduce the README v1.2.0 180-entry data+logic module benchmark."""
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td)
+        (root / "pyproject.toml").write_text("[project]\nname='bench'\n", encoding="utf-8")
+        table = ",\n".join(f'    "ENTRY_{i:03d}": ("#112233", "#445566", {i}, {i * 2})' for i in range(180))
+        code = (
+            "def process_catalog(key: str, scale: int = 1) -> tuple:\n"
+            "    catalog = {\n"
+            f"{table}\n"
+            "    }\n"
+            "    item = catalog.get(key)\n"
+            "    if item is None:\n"
+            "        raise KeyError(key)\n"
+            "    return (item[0], item[2] * scale)\n"
+        )
+        full_src = code + "\n" + ("def helper(x):\n    return x + 1\n\n" * 120)
+        (root / "engine.py").write_text(full_src, encoding="utf-8")
+
+        raw_file_tok = vc.estimate_tokens(full_src)
+        srv._SESSION_SENT_HASHES.clear()
+        s_full, _ = srv._handle_vibe_slice(
+            {"root": td, "targets": ["engine.py::process_catalog"], "raw_unredacted": True, "max_lines": 250}
+        )
+        s_dedup, _ = srv._handle_vibe_slice(
+            {"root": td, "targets": ["engine.py::process_catalog"], "raw_unredacted": True, "max_lines": 250}
+        )
+        s_skel, _ = srv._handle_vibe_slice(
+            {"root": td, "targets": ["engine.py::process_catalog"], "skeleton": True, "minify": True, "max_lines": 250}
+        )
+
+        old_edit = json.dumps(
+            {"file": "engine.py", "target": code, "replace": code.replace("scale: int = 1", "scale: int = 2")}
+        )
+        new_edit = json.dumps(
+            {
+                "file": "engine.py",
+                "symbol": "process_catalog",
+                "expect_sha256": "auto12345678",
+                "replace": code.replace("scale: int = 1", "scale: int = 2"),
+            }
+        )
+
+        return {
+            "name": "v12_data_plus_logic_module",
+            "whole_file_tokens": raw_file_tok,
+            "full_symbol_slice_tokens": vc.estimate_tokens(s_full),
+            "skeleton_minify_slice_tokens": vc.estimate_tokens(s_skel),
+            "session_dedup_repeat_tokens": vc.estimate_tokens(s_dedup),
+            "edit_target_output_tokens": vc.estimate_tokens(old_edit),
+            "edit_symbol_output_tokens": vc.estimate_tokens(new_edit),
+        }
+
+
+def bench_custom_repo(target_dir: Path) -> Dict[str, Any]:
+    """Benchmark Dogflooded on the largest symbol in the largest Python/JS/TS file of target_dir."""
+    root = target_dir.resolve()
+    best_file: Optional[Path] = None
+    best_size = -1
+    for fp in vc.iter_source_files(root):
+        if fp.suffix.lower() not in (".py", ".ts", ".tsx", ".js", ".jsx", ".mjs"):
+            continue
+        try:
+            sz = fp.stat().st_size
+        except OSError:
+            continue
+        if sz > best_size:
+            best_size = sz
+            best_file = fp
+
+    if best_file is None:
+        return {"error": "No Python/JS/TS source files found in {}".format(root)}
+
+    text = vc.read_text_safe(best_file) or ""
+    rel = vc.rel_posix(best_file, root)
+    rec = vm.parse_file_symbols(best_file, root, text=text) or {}
+    syms = []
+    for s in rec.get("symbols", []):
+        syms.append(s)
+        for ch in s.get("children", []):
+            syms.append(ch)
+    if not syms:
+        return {"error": "No AST symbols found in {}".format(rel)}
+
+    # Pick largest non-trivial symbol (prefer functions/methods over giant whole-file classes)
+    fn_syms = [s for s in syms if s.get("kind") in ("fn", "async fn", "method", "component", "function")]
+    pool = fn_syms or syms
+    chosen = max(pool, key=lambda s: int(s.get("end", 0)) - int(s.get("start", 0)))
+    qname = chosen.get("qualname") or chosen.get("name")
+    target_spec = "{}::{}".format(rel, qname)
+
+    full_tok = vc.estimate_tokens(text)
+    srv._SESSION_SENT_HASHES.clear()
+    s_raw, _ = srv._handle_vibe_slice({"root": str(root), "targets": [target_spec], "raw_unredacted": True})
+    s_rep, _ = srv._handle_vibe_slice({"root": str(root), "targets": [target_spec], "raw_unredacted": True})
+    s_skel, _ = srv._handle_vibe_slice({"root": str(root), "targets": [target_spec], "skeleton": True, "minify": True})
+
+    return {
+        "name": "custom_repo_largest_symbol",
+        "repo": str(root),
+        "target": target_spec,
+        "whole_file_tokens": full_tok,
+        "verbatim_slice_tokens": vc.estimate_tokens(s_raw),
+        "skeleton_minify_tokens": vc.estimate_tokens(s_skel),
+        "session_dedup_repeat_tokens": vc.estimate_tokens(s_rep),
+    }
+
+
+def _pct(part: int, whole: int) -> str:
+    if whole <= 0:
+        return "0.0%"
+    return "{:+.1f}%".format(-100.0 * (1.0 - (part / float(whole))))
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    vc.configure_stdio()
+    p = argparse.ArgumentParser(description="Reproducible Dogflooded token benchmark.")
+    p.add_argument("path", nargs="?", default=None, help="Optional repo path to benchmark (default: Dogflooded README suite)")
+    p.add_argument("--json", action="store_true", help="Print results as JSON")
+    args = p.parse_args(argv)
+
+    if args.path:
+        res = bench_custom_repo(Path(args.path))
+        if args.json:
+            print(json.dumps(res, indent=2))
+            return 0 if "error" not in res else 1
+        if "error" in res:
+            print("Error:", res["error"], file=sys.stderr)
+            return 1
+        print("# Dogflooded Benchmark: {}".format(res["target"]))
+        print("| Mode | Tokens | vs. Whole File |")
+        print("| :--- | ---: | ---: |")
+        wf = res["whole_file_tokens"]
+        print("| Whole file read | {:,} | baseline |".format(wf))
+        print("| `vibe_slice` (verbatim) | {:,} | {} |".format(res["verbatim_slice_tokens"], _pct(res["verbatim_slice_tokens"], wf)))
+        print("| `vibe_slice` (`skeleton+minify`) | {:,} | {} |".format(res["skeleton_minify_tokens"], _pct(res["skeleton_minify_tokens"], wf)))
+        print("| Repeat slice (session SHA-256 dedup) | {:,} | {} |".format(res["session_dedup_repeat_tokens"], _pct(res["session_dedup_repeat_tokens"], wf)))
+        return 0
+
+    b1 = bench_self_realistic()
+    b2 = bench_v12_data_module()
+    if args.json:
+        print(json.dumps({"realistic": b1, "v12_data_module": b2}, indent=2))
+        return 0
+
+    print("# 1. Realistic Benchmark (vibe_apply.py + vibe_codemod.py, {:,} lines)".format(b1["total_lines"]))
+    print("| Approach | Calls | Tokens | vs. Full Files | vs. Careful Partial (1,946 tok) |")
+    print("| :--- | ---: | ---: | ---: | ---: |")
+    ft = b1["full_files_tokens"]
+    cp = b1["careful_partial_baseline_tokens"]
+    print("| Full files | 2 | {:,} | baseline | — |".format(ft))
+    print("| Careful `grep` + partial reads | 4 | {:,} | {} | baseline |".format(cp, _pct(cp, ft)))
+    print("| Dogflooded verbatim (`search_queries` + `slice`) | 2 | {:,} | {} | {} |".format(b1["verbatim_2call_tokens"], _pct(b1["verbatim_2call_tokens"], ft), _pct(b1["verbatim_2call_tokens"], cp)))
+    print("| Dogflooded `skeleton+minify` | 2 | {:,} | {} | {} |".format(b1["skeleton_minify_2call_tokens"], _pct(b1["skeleton_minify_2call_tokens"], ft), _pct(b1["skeleton_minify_2call_tokens"], cp)))
+    print("| Dogflooded repeat slice (session SHA-256 dedup) | 1 | {:,} | {} | {} |".format(b1["session_dedup_repeat_tokens"], _pct(b1["session_dedup_repeat_tokens"], ft), _pct(b1["session_dedup_repeat_tokens"], cp)))
+
+    print("\n# 2. v1.2 Data + Logic Module Benchmark (180-entry lookup table)")
+    print("| Operation | Tokens | Reduction |")
+    print("| :--- | ---: | ---: |")
+    wf2 = b2["whole_file_tokens"]
+    fs2 = b2["full_symbol_slice_tokens"]
+    print("| Whole file read | {:,} | baseline |".format(wf2))
+    print("| Full symbol slice | {:,} | {} vs file |".format(fs2, _pct(fs2, wf2)))
+    print("| `skeleton+minify` slice | {:,} | {} vs slice |".format(b2["skeleton_minify_slice_tokens"], _pct(b2["skeleton_minify_slice_tokens"], fs2)))
+    print("| Repeat slice (session SHA-256 dedup) | {:,} | {} vs slice |".format(b2["session_dedup_repeat_tokens"], _pct(b2["session_dedup_repeat_tokens"], fs2)))
+    print("| Edit OUTPUT tokens (`target` vs `symbol`) | {:,} -> {:,} | {} output tok |".format(
+        b2["edit_target_output_tokens"],
+        b2["edit_symbol_output_tokens"],
+        _pct(b2["edit_symbol_output_tokens"], b2["edit_target_output_tokens"]),
+    ))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

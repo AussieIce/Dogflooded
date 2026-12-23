@@ -649,6 +649,37 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             self.assertIn("return a + b + 100", plan_ok[0]["final"])
             self.assertIn("def mul(", plan_ok[0]["final"])
 
+    def test_reproducible_benchmark_runner_and_cli_entrypoint(self) -> None:
+        import contextlib
+        import io
+        repo_root = SCRIPTS_DIR.parent
+        bench_script = repo_root / "benchmarks" / "run_bench.py"
+        if not bench_script.is_file():
+            self.skipTest("benchmarks/run_bench.py not present in standalone skill layout")
+        p = subprocess.run(
+            [sys.executable, str(bench_script), "--json"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(p.returncode, 0, msg=p.stderr)
+        data = json.loads(p.stdout)
+        self.assertIn("realistic", data)
+        self.assertIn("v12_data_module", data)
+        self.assertLess(
+            data["v12_data_module"]["skeleton_minify_slice_tokens"],
+            data["v12_data_module"]["full_symbol_slice_tokens"],
+        )
+        # Verify console_script entrypoint scripts.vibe:main accepts zero args cleanly
+        if str(repo_root) not in sys.path:
+            sys.path.insert(0, str(repo_root))
+        import scripts.vibe as vibe_cli
+        buf = io.StringIO()
+        with mock.patch("sys.argv", ["dogflooded-cli", "--help"]), contextlib.redirect_stdout(buf):
+            rc = vibe_cli.main()
+        self.assertEqual(rc, 0)
+        self.assertIn("slice", buf.getvalue())
+
     def test_vibe_run_argv_list_prevents_shell_injection(self) -> None:
         rc, out, _ = vibe_run.run_command_capture(
             [sys.executable, "-c", "import sys; print(sys.argv[1])", "safe & echo INJECTED"],

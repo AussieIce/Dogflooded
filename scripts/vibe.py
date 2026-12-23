@@ -10,7 +10,7 @@ import difflib
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))
@@ -65,8 +65,10 @@ Quick commands:
 Run `python vibe.py <cmd> --help` for command-specific flags."""
 
 
-def main(argv: List[str]) -> int:
+def main(argv: Optional[List[str]] = None) -> int:
     vibe_common.configure_stdio()
+    if argv is None:
+        argv = sys.argv[1:]
 
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(CHEAT_SHEET)

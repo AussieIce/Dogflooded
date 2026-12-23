@@ -6,7 +6,7 @@
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-green.svg)](#requirements)
 [![MCP Compatible](https://img.shields.io/badge/MCP-JSON--RPC%202.0-purple.svg)](#quickstart)
 
-Local, **zero-dependency** MCP server (`v1.2.0`) and Python/Node code-intelligence toolkit that cuts AI coding round-trips, input-token bloat, and edit output-token echoing via AST mapping, surgical symbol slicing, literal folding, session SHA-256 deduplication, and rollbackable multi-file edits.
+Local, **zero-dependency** MCP server (`v1.3.0`) and Python/Node code-intelligence toolkit that cuts AI coding round-trips, input-token bloat, and edit output-token echoing via AST mapping, surgical symbol slicing, literal folding, session SHA-256 deduplication, and rollbackable multi-file edits.
 
 Works with **Antigravity**, **Claude Code**, **Claude Desktop**, **OpenAI Codex CLI**, and **Cursor**.
 
@@ -39,6 +39,12 @@ Measured on a 3,559-token Python module with a 180-entry embedded lookup table a
 | Single symbol slice (logic scan) | 2,831 tok | **156 tok** (`skeleton=true, minify=true`) | **-94.5%** vs `v1.1` slice (**-95.6%** vs file) |
 | Repeat symbol slice in same session (unchanged) | 2,831 tok | **72 tok** (live SHA-256 dedup receipt) | **-97.5%** vs repeat slice (auto-invalidates on 1-byte edit) |
 | Edit tool-call **output** tokens (`target` vs `symbol`) | 5,675 output tok | **2,857 output tok** (`symbol` + `expect_sha256`) | **-49.7% expensive output tokens** |
+
+**Reproduce these numbers yourself (or benchmark your own repo) in 1 command:**
+```bash
+python benchmarks/run_bench.py                 # Reproduce both README tables live
+python benchmarks/run_bench.py /path/to/repo   # Measure Dogflooded on your own codebase
+```
 
 ### Real Output Example (`v1.2.0`)
 
@@ -111,9 +117,22 @@ The MCP server (`vibe_mcp_server.py`, backed by `scripts/vibe_mcp_cache.py` and 
 
 ## Quickstart
 
+### 1-Command Install (`uvx` or `pip`, zero dependencies)
+```bash
+# Run MCP server directly without cloning (requires uv):
+uvx --from git+https://github.com/AussieIce/Dogflooded dogflooded
+
+# Or install globally with pip / pipx:
+pip install git+https://github.com/AussieIce/Dogflooded
+dogflooded --version
+dogflooded-cli --help
+```
+
 ### Claude Code
 ```bash
-claude mcp add --scope user dogflooded -- python "/path/to/dogflooded/vibe_mcp_server.py"
+claude mcp add --scope user dogflooded -- uvx --from git+https://github.com/AussieIce/Dogflooded dogflooded
+# Or from a local clone:
+claude mcp add --scope user dogflooded -- python "/path/to/Dogflooded/vibe_mcp_server.py"
 ```
 
 ### Claude Desktop / Cursor / OpenAI Codex / Antigravity
@@ -131,7 +150,7 @@ python scripts/vibe.py split experiment . --provider claude
 
 ## Tests
 
-28 automated unit tests (Python 3.10 & 3.12 on Ubuntu and Windows CI):
+29 automated unit tests (Python 3.10 & 3.12 on Ubuntu and Windows CI):
 
 ```bash
 python -m unittest discover -s tests -v

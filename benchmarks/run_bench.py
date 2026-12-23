@@ -98,7 +98,7 @@ def bench_self_realistic() -> Dict[str, Any]:
 
 
 def bench_v12_data_module() -> Dict[str, Any]:
-    """Reproduce the README v1.2.0 180-entry data+logic module benchmark."""
+    """Reproduce the README v1.3.0 180-entry data+logic module benchmark."""
     with tempfile.TemporaryDirectory() as td:
         root = Path(td)
         (root / "pyproject.toml").write_text("[project]\nname='bench'\n", encoding="utf-8")
@@ -253,7 +253,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     print("| Dogflooded `skeleton+minify` | 2 | {:,} | {} | {} |".format(b1["skeleton_minify_2call_tokens"], _pct(b1["skeleton_minify_2call_tokens"], ft), _pct(b1["skeleton_minify_2call_tokens"], cp)))
     print("| Dogflooded repeat slice (session SHA-256 dedup) | 1 | {:,} | {} | {} |".format(b1["session_dedup_repeat_tokens"], _pct(b1["session_dedup_repeat_tokens"], ft), _pct(b1["session_dedup_repeat_tokens"], cp)))
 
-    print("\n# 2. v1.2 Data + Logic Module Benchmark (180-entry lookup table)")
+    print("\n# 2. v1.3.0 Data + Logic Module Benchmark (180-entry lookup table)")
     print("| Operation | Tokens | Reduction |")
     print("| :--- | ---: | ---: |")
     wf2 = b2["whole_file_tokens"]

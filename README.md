@@ -23,21 +23,21 @@ Works with **Antigravity**, **Claude Code**, **Claude Desktop**, **OpenAI Codex 
 | :--- | ---: | ---: | ---: | ---: |
 | Reading both files in full | 2 | 23,404 | baseline | — |
 | Careful agent (`grep` + 3 manual line-range reads, 205 lines) | 4 | 1,946 | -91.7% | baseline |
-| **Dogflooded `v1.2`** (`search_queries` + `slice --raw-unredacted`) | **2** | **1,440** | **-93.8%** | **-26.0% & 2× fewer round-trips** |
-| **Dogflooded `v1.2`** (`search_queries` + `slice --skeleton --minify`) | **2** | **1,361** | **-94.2%** | **-30.1% & 2× fewer round-trips** |
-| **Dogflooded `v1.2`** repeat slice in same session (live SHA-256 dedup) | **1** | **138** | **-99.4%** | **-92.9%** (unchanged bytes) |
+| **Dogflooded `v1.3`** (`search_queries` + `slice --raw-unredacted`) | **2** | **1,440** | **-93.8%** | **-26.0% & 2× fewer round-trips** |
+| **Dogflooded `v1.3`** (`search_queries` + `slice --skeleton --minify`) | **2** | **1,361** | **-94.2%** | **-30.1% & 2× fewer round-trips** |
+| **Dogflooded `v1.3`** repeat slice in same session (live SHA-256 dedup) | **1** | **138** | **-99.4%** | **-92.9%** (unchanged bytes) |
 
 > **What this actually saves:** Against a naive agent that reads whole files, savings are large (~80–95%). Against a careful agent already using grep, partial reads, and prompt caching, the main wins are **fewer tool round-trips**, **exact AST boundaries**, **data-literal folding**, **session-level deduplication**, and **eliminating `target` echoing in edit output tokens**.
 
-### v1.2.0 Compression Results (180-Entry Data + Logic Module)
+### v1.3.0 Compression Results (180-Entry Data + Logic Module)
 
 Measured on a 3,559-token Python module with a 180-entry embedded lookup table and control flow (`scripts/vibe_slice.py`, `vibe_mcp_server.py`, `scripts/vibe_apply.py`):
 
-| Operation | Prior (`v1.1.0`) | **`v1.2.0`** | Measured Reduction |
+| Operation | Baseline | **`v1.3.0`** | Measured Reduction |
 | :--- | ---: | ---: | :--- |
 | Whole file read | 3,559 tok | — | baseline |
-| Single symbol slice (logic scan) | 2,831 tok | **156 tok** (`skeleton=true, minify=true`) | **-94.5%** vs `v1.1` slice (**-95.6%** vs file) |
-| Repeat symbol slice in same session (unchanged) | 2,831 tok | **72 tok** (live SHA-256 dedup receipt) | **-97.5%** vs repeat slice (auto-invalidates on 1-byte edit) |
+| Single symbol slice (logic scan) | 2,831 tok (full slice) | **156 tok** (`skeleton=true, minify=true`) | **-94.5%** vs full slice (**-95.6%** vs file) |
+| Repeat symbol slice in same session (unchanged) | 2,831 tok (full slice) | **72 tok** (live SHA-256 dedup receipt) | **-97.5%** vs repeat slice (auto-invalidates on 1-byte edit) |
 | Edit tool-call **output** tokens (`target` vs `symbol`) | 5,675 output tok | **2,857 output tok** (`symbol` + `expect_sha256`) | **-49.7% expensive output tokens** |
 
 **Reproduce these numbers yourself (or benchmark your own repo) in 1 command:**
@@ -46,7 +46,7 @@ python benchmarks/run_bench.py                 # Reproduce both README tables li
 python benchmarks/run_bench.py /path/to/repo   # Measure Dogflooded on your own codebase
 ```
 
-### Real Output Example (`v1.2.0`)
+### Real Output Example (`v1.3.0`)
 
 ```console
 $ python scripts/vibe.py slice vibe_mcp_server.py::_resolve_scripts_dir --raw-unredacted --no-telemetry

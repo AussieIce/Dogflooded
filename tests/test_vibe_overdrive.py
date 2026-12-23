@@ -241,6 +241,43 @@ class TestMeterAndSplit(unittest.TestCase):
             self.assertIn("mini=", text_openai)
             self.assertIn("mid=", text_openai)
 
+    def test_vibe_batch_caps_raw_baseline_at_repo_size(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+            (root / "a.py").write_text("def alpha(x):\n    return x + 1\n" * 40, encoding="utf-8")
+            (root / "b.py").write_text("from a import alpha\ndef beta(y):\n    return alpha(y) * 2\n" * 40, encoding="utf-8")
+            p = subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / "vibe_batch.py"), str(root), "--pipe", "map", "cycles", "audit"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(p.returncode, 0, msg=p.stderr)
+            tel_lines = (root / ".vibe" / "telemetry.jsonl").read_text(encoding="utf-8").splitlines()
+            batch_entries = [json.loads(ln) for ln in tel_lines if '"vibe_batch"' in ln]
+            self.assertEqual(len(batch_entries), 1)
+            # Raw baseline for 3 repo-scanning steps must not exceed 1x total repo size (plus small output headroom)
+            repo_chars = sum(f.stat().st_size for f in root.iterdir() if f.is_file())
+            max_expected_raw_tok = int(repo_chars / 3.0) + 150
+            self.assertLessEqual(batch_entries[0]["raw_tokens"], max_expected_raw_tok)
+
+    def test_vibe_ship_cached_rerun_logs_zero_saved(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+            (root / "app.py").write_text("def hello():\n    return 'hi'\n", encoding="utf-8")
+            cmd = [sys.executable, str(SCRIPTS_DIR / "vibe_ship.py"), str(root), "--fast"]
+            p1 = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            p2 = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+            self.assertEqual(p1.returncode, 0, msg=p1.stderr)
+            self.assertEqual(p2.returncode, 0, msg=p2.stderr)
+            self.assertIn("cached", p2.stdout.lower())
+            tel_lines = (root / ".vibe" / "telemetry.jsonl").read_text(encoding="utf-8").splitlines()
+            ship_entries = [json.loads(ln) for ln in tel_lines if '"vibe_ship"' in ln]
+            self.assertGreaterEqual(len(ship_entries), 2)
+            self.assertEqual(ship_entries[-1]["saved_tokens"], 0)
+
 
 class TestRunProbeSliceAndMCP(unittest.TestCase):
     def test_vibe_run_timeout_kills_process(self) -> None:

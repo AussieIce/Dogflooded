@@ -6,14 +6,18 @@
 - Never flatter, never sugarcoat weak numbers, and call out bugs in your own or prior designs plainly.
 - State concrete failure modes, counter-evidence, and better alternatives directly; skip hedging filler.
 
-## Vibe Overdrive MCP Usage
-- Use the read-only `vibe_*` tools when they save context:
-  - `vibe_orient` — repo orientation (context pack, AST map, call trace; hotspots/cycles/audit are opt-in).
-  - `vibe_slice` — symbol/line-range slices or definition-first code search instead of reading large files whole.
-  - `vibe_generate` — deterministic design tokens, blueprints, or test stubs written to disk.
-  - `vibe_ship` (`diff`, `snapshot`, `meter`, `memory_recall`, `ship`) — verification and summaries.
-- **Shell commands and file edits go through the host's built-in tools** (terminal / file-edit tools) so the user's approval and sandbox settings apply. Only use `vibe_run` or `vibe_edit_and_ship` when the user has explicitly asked for them.
+## Vibe Overdrive MCP Usage (When to Call vs. Skip)
+- **Call `vibe_slice` / `vibe_orient` FIRST instead of `read_file` when:**
+  - Inspecting a code file over **250 lines** (Python/JS/TS/Go/Rust) where you only need specific functions or classes.
+  - Searching for symbol definitions or orienting in an unfamiliar codebase.
+- **Skip `vibe_*` and use `read_file` directly for:**
+  - Small files (<200 lines), configs, Markdown, images, PDFs, or audio/video.
+- **Exact minimal call shapes:**
+  - `vibe_orient`: `{"path": "<repo>", "query": "<task>", "include_map": true, "include_audit": false, "include_cycles": false}`
+  - `vibe_slice` (find defs): `{"root": "<repo>", "search_query": "<symbol>", "defs_only": true}`
+  - `vibe_slice` (read symbols): `{"root": "<repo>", "targets": ["rel/file.py::FuncName"], "raw_unredacted": true}`
+  - `vibe_ship`: `{"path": "<repo>", "action": "meter"}` (or `"diff"`, `"ship"`, `"snapshot"`, `"memory_recall"`)
+- **Shell commands and file edits go through the host's built-in tools** (terminal / file-edit tools) so approval and sandbox settings apply. Only use `vibe_run` or `vibe_edit_and_ship` when explicitly requested.
 - Codemods via `vibe_edit_and_ship` preview by default; pass `codemod.apply=true` only after reviewing the preview.
-- Slice output may contain `[REDACTED]` secrets; never copy a redacted line into an edit target.
-- Never pass `minify=true` to `vibe_slice` on lines you intend to edit verbatim.
-- Treat the token-savings meter as an upper bound (baseline = reading every scanned file in full), not as real spend avoided.
+- Never copy `[REDACTED]` lines or `minify=true` output into an edit target (pass `raw_unredacted: true` when preparing edits).
+- Treat `vibe_ship(meter)` as an upper bound (baseline = reading every scanned file in full), not real billed spend. On long sessions (>100k context or image-heavy chats), recommend `/compact` — code slicing cannot shrink chat history or images.

@@ -101,7 +101,7 @@ claude mcp add --scope user dogflooded -- python "/path/to/dogflooded/vibe_mcp_s
 ```
 
 ### Claude Desktop / Cursor / OpenAI Codex / Antigravity
-See [`resources/external-clients.md`](resources/external-clients.md) for copy-paste configs for every client.
+See [`resources/external-clients.md`](resources/external-clients.md) for copy-paste configs **and the short `CLAUDE.md` / `AGENTS.md` / `.cursorrules` routing rule** so your agent actually calls `vibe_orient` / `vibe_slice` instead of ignoring lazy MCP tools.
 
 ### CLI
 ```bash

@@ -1,6 +1,19 @@
 # Using Vibe Overdrive Outside Antigravity
 
-`vibe_mcp_server.py` speaks standard MCP JSON-RPC 2.0 over stdio (`2024-11-05`, `2025-03-26`, `2025-06-18`) and requires only Python 3.8+ (plus Node.js optionally for TS/JS AST).
+`vibe_mcp_server.py` speaks standard MCP JSON-RPC 2.0 over stdio (`2024-11-05`, `2025-03-26`, `2025-06-18`) and requires only Python 3.10+ (plus Node.js optionally for TS/JS AST).
+
+## 0. Make Agents Actually Call Dogflooded (Important)
+
+By default, most coding agents ignore lazy-loaded MCP tools and fall back to built-in `read_file` on every turn. Add this short rule to your `CLAUDE.md`, `AGENTS.md`, or `.cursorrules` so the agent uses Dogflooded where it actually saves context:
+
+```markdown
+## Dogflooded / Vibe Overdrive MCP Routing
+- For code files over **250 lines** or unfamiliar repos, call `vibe_orient` or `vibe_slice` FIRST instead of reading whole files.
+- Skip `vibe_*` and use built-in file reads for small files (<200 lines), configs, Markdown, images, or PDFs.
+- Pass `raw_unredacted: true` (and omit `minify: true`) to `vibe_slice` when preparing verbatim edit targets.
+- Keep shell commands and file edits on built-in tools unless explicitly asked to run `vibe_run` or `vibe_edit_and_ship`.
+- On long sessions (>100k context or image-heavy chats), compact chat history — code slicing cannot shrink history or images.
+```
 
 ## 1. Claude Code (CLI)
 

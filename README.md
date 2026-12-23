@@ -24,7 +24,18 @@ Works with **Antigravity**, **Claude Code**, **Claude Desktop**, **OpenAI Codex 
 | Careful agent (`grep` + 3 manual line-range reads, 205 lines) | 4 | 1,946 | -91.2% | baseline |
 | **Dogflooded** (`search --defs` + 1 multi-symbol `slice`) | **2** | **1,754** | **-92.1%** | **-9.9% & 2× fewer round-trips** |
 
-> **What this actually saves:** Against a naive agent that reads whole files, savings are large (~80–95%). Against a careful agent already using grep, partial reads, and prompt caching, the main win is **fewer tool round-trips** and **exact AST boundaries** (no guessing line ranges or re-reading truncated chunks).
+> **What this actually saves:** Against a naive agent that reads whole files, savings are large (~80–95%). Against a careful agent already using grep, partial reads, and prompt caching, the main wins are **fewer tool round-trips**, **exact AST boundaries**, **data-literal folding**, **session-level deduplication**, and **eliminating `target` echoing in edit output tokens**.
+
+### v1.2.0 Compression Results (180-Entry Data + Logic Module)
+
+Measured on a realistic 3,559-token Python module with a 180-entry embedded lookup table and control flow (`scripts/vibe_slice.py`, `vibe_mcp_server.py`, `scripts/vibe_apply.py`):
+
+| Operation | Prior (`v1.1.0`) | **`v1.2.0`** | Measured Reduction |
+| :--- | ---: | ---: | :--- |
+| Whole file read | 3,559 tok | — | baseline |
+| Single symbol slice (logic scan) | 2,831 tok | **156 tok** (`skeleton=true, minify=true`) | **-94.5%** vs `v1.1` slice (**-95.6%** vs file) |
+| Repeat symbol slice in same session (unchanged) | 2,831 tok | **72 tok** (live SHA-256 dedup receipt) | **-97.5%** vs repeat slice (auto-invalidates on 1-byte edit) |
+| Edit tool-call **output** tokens (`target` vs `symbol`) | 5,675 output tok | **2,857 output tok** (`symbol` + `expect_sha256`) | **-49.7% expensive output tokens** |
 
 ### Real Output Example
 
@@ -66,15 +77,15 @@ The MCP server (`vibe_mcp_server.py`) exposes **6 tools** — 4 core code-intell
 ### Core Engine
 | Tool | Purpose |
 | :--- | :--- |
-| `vibe_orient` | AST symbol map, ranked context pack, call-graph trace, circular imports, hotspots, and heuristic audit |
-| `vibe_slice` | Surgical multi-symbol / line-range extractor and definition-first search (`raw_unredacted=true` for verbatim edit targets) |
-| `vibe_edit_and_ship` | Atomic multi-file apply/undo and dry-run-by-default codemods (`rename`, `strip-debug`, `replace`) |
-| `vibe_ship` | Verification gate, Git or Git-free semantic diff, token meter, session handoff, and AST sharding (`--provider gemini\|claude\|openai`) |
+| `vibe_orient` | AST symbol map, ranked context pack, call-graph trace, circular imports, hotspots, heuristic audit, and session SHA-256 deduplication |
+| `vibe_slice` | Surgical multi-symbol / line-range extractor with `skeleton=true` literal folding (`>=10`-line arrays/dicts), batch `search_queries`, live SHA-256 session dedup, and `raw_unredacted=true` verbatim mode |
+| `vibe_edit_and_ship` | Atomic multi-file apply/undo (including zero-target AST `symbol` / `start_line`..`end_line` patching with `expect_sha256` guards) and dry-run-by-default codemods (`rename`, `strip-debug`, `replace`) |
+| `vibe_ship` | Verification gate (changed-files baseline), Git or Git-free semantic diff, `token_tree` repo breakdown, token meter, session handoff, and AST sharding (`--provider gemini\|claude\|openai`) |
 
 ### Optional Utilities
 | Tool | Purpose |
 | :--- | :--- |
-| `vibe_run` | Timeout-protected (`120s` default) compressed command runner and localhost-only HTTP smoke prober |
+| `vibe_run` | Timeout-protected (`120s` default) compressed command runner with library stack-trace folding (`site-packages` / `node_modules`) and localhost-only HTTP smoke prober |
 | `vibe_generate` | Deterministic WCAG design tokens, project blueprints, and AST-derived test stubs |
 
 ### Safety Defaults & Known Limits
@@ -113,6 +124,8 @@ python scripts/vibe.py split experiment . --provider claude
 ---
 
 ## Tests
+
+28 automated unit tests (Python 3.10 & 3.12 on Ubuntu and Windows CI):
 
 ```bash
 python -m unittest discover -s tests -v

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Vibe Overdrive v6.1 — Persistent Local MCP Server (Python 3.8+ stdlib only).
+"""Dogflooded (Vibe Overdrive) — Persistent Local MCP Server (Python 3.10+ stdlib only).
 
 Exposes 6 high-ROI native MCP tools backed by the single-source-of-truth engines
-in ~/.gemini/config/skills/vibe-overdrive/scripts, with:
+in scripts/, with:
   - Strict binary/UTF-8 JSON-RPC 2.0 over stdio (auto-detects newline-delimited
     MCP stdio OR LSP Content-Length header framing).
   - Hard OS fd-1 isolation so sibling scripts or child processes can NEVER
@@ -26,8 +26,8 @@ import traceback
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Dict, List, Optional, Set, Tuple
 
-SERVER_NAME = "vibe-overdrive"
-SERVER_VERSION = "6.1.0"
+SERVER_NAME = "dogflooded"
+SERVER_VERSION = "1.0.0"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_PROTOCOL_VERSIONS: Tuple[str, ...] = ("2024-11-05", "2025-03-26", "2025-06-18")
 

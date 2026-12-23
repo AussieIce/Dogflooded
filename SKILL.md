@@ -1,18 +1,18 @@
 ---
 name: vibe-overdrive
 description: >-
-  Vibe Overdrive v6 (Hardened + Token-Splitting Apex): cuts token spend 90-99%
-  via unified `vibe.py` CLI, 1-turn multi-engine batching, AST token-splitting &
-  complexity-routed subagent tiering, Node v24 TS/JS AST, semantic+memory
-  context packs, atomic 1-turn apply+ship, zero-token WCAG design/app/test
-  scaffolds & scoped codemods, 17-class CWE/supply-chain audit, read-boundary
-  secret redaction, prompt-injection tagging, and localhost runtime probing.
-  Use for all coding, debugging, refactoring, security, UI, and vibe-coding.
+  Dogflooded (Vibe Overdrive): local zero-dependency MCP server and Python/Node
+  code-intelligence toolkit that cuts AI coding round-trips and read-token bloat
+  via AST mapping, surgical symbol slicing, call-graph tracing, atomic 1-turn
+  apply+ship, dry-run codemods, WCAG/blueprint/test scaffolds, 17-class CWE
+  audit, secret redaction, prompt-injection tagging, and localhost runtime
+  probing. Use for all coding, debugging, refactoring, security, UI, and
+  Dogflooded / vibe-overdrive workflows.
 ---
 
-# Vibe Overdrive v6.1 (Frozen Production Release)
+# Dogflooded (Vibe Overdrive)
 
-Prefer the 6 native **`vibe_*` MCP tools** from the `vibe-overdrive` MCP server (`vibe_orient`, `vibe_slice`, `vibe_edit_and_ship`, `vibe_generate`, `vibe_run`, `vibe_ship`) for <15ms in-RAM execution and zero shell quoting. CLI fallback: `python "<vibe-overdrive>/scripts/vibe.py" <cmd>` (or set `VIBE_SCRIPTS_DIR`). Works in Antigravity, Claude Code, Claude Desktop, OpenAI Codex, and Cursor — see [resources/external-clients.md](./resources/external-clients.md).
+Prefer the 6 native **`vibe_*` MCP tools** from the **Dogflooded** (`vibe-overdrive`) MCP server (`vibe_orient`, `vibe_slice`, `vibe_edit_and_ship`, `vibe_generate`, `vibe_run`, `vibe_ship`) for <15ms in-RAM execution and zero shell quoting. CLI fallback: `python "<dogflooded>/scripts/vibe.py" <cmd>` (or set `VIBE_SCRIPTS_DIR`). Works in Antigravity, Claude Code, Claude Desktop, OpenAI Codex, and Cursor — see [resources/external-clients.md](./resources/external-clients.md).
 
 ## Non-Negotiable Rules
 1. **1-turn orient**: `vibe.py batch . --pipe "context:<task>" "trace:<sym>:2" "cycles" "audit"` (semantic synonyms + trigrams + auto-recalled Reflexion lessons). Never read 5+ raw files.

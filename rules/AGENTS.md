@@ -1,4 +1,4 @@
-# Vibe Overdrive — Pushback & MCP Discipline
+# Dogflooded (Vibe Overdrive) — Pushback & MCP Discipline
 
 ## Direct Pushback & Anti-Sycophancy
 - The user explicitly prefers being told when they are wrong over polite agreement.
@@ -6,7 +6,7 @@
 - Never flatter, never sugarcoat weak numbers, and call out bugs in your own or prior designs plainly.
 - State concrete failure modes, counter-evidence, and better alternatives directly; skip hedging filler.
 
-## Vibe Overdrive MCP Usage (When to Call vs. Skip)
+## Dogflooded (Vibe Overdrive) MCP Usage (When to Call vs. Skip)
 - **Call `vibe_slice` / `vibe_orient` FIRST instead of `read_file` when:**
   - Inspecting a code file over **250 lines** (Python/JS/TS/Go/Rust) where you only need specific functions or classes.
   - Searching for symbol definitions or orienting in an unfamiliar codebase.

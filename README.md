@@ -5,7 +5,7 @@
   <p><strong>Zero-dependency local MCP server for surgical AST slicing, live SHA-256 session dedup, and zero-target symbol edits.</strong></p>
   <p>Works with Claude Code · Claude Desktop · Cursor · OpenAI Codex · Antigravity</p>
   <p>
-    <a href="https://github.com/AussieIce/Dogflooded/releases"><img src="https://img.shields.io/github/v/release/AussieIce/Dogflooded?style=flat-square&color=0a84ff" alt="Release" /></a>
+    <a href="https://pypi.org/project/dogflooded/"><img src="https://img.shields.io/pypi/v/dogflooded?style=flat-square&color=0a84ff" alt="PyPI" /></a>
     <a href="https://github.com/AussieIce/Dogflooded/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/AussieIce/Dogflooded/test.yml?style=flat-square&label=tests" alt="Tests" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-34c759?style=flat-square" alt="License: MIT" /></a>
     <a href="#requirements"><img src="https://img.shields.io/badge/python-3.10%2B%20stdlib%20only-1c1c1e?style=flat-square" alt="Python 3.10+" /></a>
@@ -42,22 +42,22 @@ Most coding agents burn tokens in three predictable places: reading giant data t
 
 ## Quickstart
 
-### Run with `uvx` (zero clone)
+### Run with `uvx` (zero install, zero clone)
 
 ```bash
-uvx --from git+https://github.com/AussieIce/Dogflooded dogflooded
+uvx dogflooded
 ```
 
 ### Add to Claude Code
 
 ```bash
-claude mcp add --scope user dogflooded -- uvx --from git+https://github.com/AussieIce/Dogflooded dogflooded
+claude mcp add --scope user dogflooded -- uvx dogflooded
 ```
 
 ### Install with `pip`
 
 ```bash
-pip install git+https://github.com/AussieIce/Dogflooded
+pip install dogflooded
 dogflooded --version
 dogflooded-cli --help
 ```

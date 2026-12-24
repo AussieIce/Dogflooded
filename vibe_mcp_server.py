@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Dict, List, Optional, Set, Tuple
 
 SERVER_NAME = "dogflooded"
-SERVER_VERSION = "1.5.0"
+SERVER_VERSION = "1.5.1"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_PROTOCOL_VERSIONS: Tuple[str, ...] = ("2024-11-05", "2025-03-26", "2025-06-18")
 
@@ -786,6 +786,14 @@ def _handle_vibe_ship(args: Dict[str, Any]) -> Tuple[str, bool]:
     if action == "handoff":
         rc, out_s, err_s = _run_engine("vibe_state", ["handoff", path, "--price-in", "{:.4f}".format(price_in)])
         return _combine_output(out_s, err_s, "(empty handoff)"), rc != 0
+
+    if action == "compact":
+        cleared = len(_SESSION_SENT_HASHES)
+        _SESSION_SENT_HASHES.clear()
+        rc, out_s, err_s = _run_engine("vibe_state", ["handoff", path, "--price-in", "{:.4f}".format(price_in)])
+        body = _combine_output(out_s, err_s, "(empty handoff)")
+        footer = "\n[compact: flushed {} session-dedup hash(es); ready for /compact]".format(cleared)
+        return body + footer, rc != 0
 
     if action == "split_shard":
         rc, out_s, err_s = _run_engine("vibe_split", ["shard", path])

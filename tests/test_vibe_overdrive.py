@@ -893,6 +893,17 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             self.assertIn("3 large edit_file calls", report)
             self.assertIn("4 long/inline shell commands", report)
 
+    def test_vibe_ship_compact_flushes_session_dedup_cache(self) -> None:
+        mod = _load_mcp_module()
+        with tempfile.TemporaryDirectory() as td:
+            mod._SESSION_SENT_HASHES.clear()
+            mod._SESSION_SENT_HASHES["dummy|SLICE|a"] = "deadbeef"
+            mod._SESSION_SENT_HASHES["dummy|ORIENT|b"] = "cafebabe"
+            out, is_err = mod._handle_vibe_ship({"path": td, "action": "compact"})
+            self.assertFalse(is_err)
+            self.assertEqual(len(mod._SESSION_SENT_HASHES), 0)
+            self.assertIn("flushed 2 session-dedup hash(es)", out)
+
 
 if __name__ == "__main__":
     unittest.main()

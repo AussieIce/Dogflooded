@@ -23,7 +23,9 @@
   - `vibe_slice` (exact verbatim edit target): `{"root": "<repo>", "targets": ["rel/file.py::FuncName"], "raw_unredacted": true}`
   - `vibe_edit_and_ship` (zero-target symbol patch): `{"path": "<repo>", "edits": [{"file": "rel/file.py", "symbol": "FuncName", "expect_sha256": "<sha>", "replace": "<new_code>"}]}`
   - `vibe_run` (compact test/build output): `{"path": "<repo>", "cmd": "pytest -q"}`
-  - `vibe_ship`: `{"path": "<repo>", "action": "token_tree"}` (or `"session_audit"`, `"meter"`, `"diff"`, `"ship"`, `"snapshot"`, `"memory_recall"`)
+  - `vibe_ship`: `{"path": "<repo>", "action": "token_tree"}` (or `"compact"`, `"session_audit"`, `"meter"`, `"diff"`, `"ship"`, `"snapshot"`, `"memory_recall"`)
+- **Minimal-code & terse output:** Climb the YAGNI ladder first (skip speculative work -> reuse existing repo helper -> stdlib -> native platform -> 1-line fix -> minimal diff; never cut validation, error handling, security, or a11y). Lead with code/diffs and keep routine explanations <=3 short lines unless the user asks for a full report.
+- **Standardized `/compact` protocol:** Recommend `/compact` when context exceeds ~100k (~60%), after >=15-20 turns on one task, when switching phases, or once >=4 images/screenshots accumulate. Run `vibe_ship(action="compact")` first to emit a compact handoff and flush stale in-RAM session-dedup hashes; after `/compact`, slice only active target symbols on demand.
 - Codemods via `vibe_edit_and_ship` preview by default; pass `codemod.apply=true` only after reviewing the preview.
 - Never copy `[REDACTED]` lines or `minify=true` output into an edit target (pass `raw_unredacted: true` when preparing edits).
-- Treat `vibe_ship(meter)` as an upper bound (baseline = reading every scanned file in full), not real billed spend. On long sessions (>100k context or image-heavy chats), recommend `/compact` — code slicing cannot shrink chat history or images.
+- Treat `vibe_ship(meter)` as an upper bound (baseline = reading every scanned file in full), not real billed spend.

@@ -37,6 +37,7 @@ Most coding agents burn tokens in three predictable places: reading giant data t
 - **Never re-send unchanged code (`-97.5%`)** — Live SHA-256 session deduplication returns a 1-line receipt on repeat reads and auto-invalidates the instant a single byte changes on disk.
 - **Stop echoing old code in edits (`-49.7%` output tokens)** — Patch by AST `symbol` or `start_line..end_line`, guarded by the `expect_sha256` hash stamped in every slice header.
 - **Audit real session token leaks (`v1.5`)** — `vibe_ship(action="session_audit")` scans Antigravity, Claude Code, or Codex JSONL transcripts to pinpoint multimodal image spam, full-file rewrite churn, `Target` echo waste, and inline shell bloat.
+- **Standardized `/compact` handoff (`v1.5.1`)** — `vibe_ship(action="compact")` emits a ~113-token state/git handoff pack and flushes stale in-RAM session-dedup hashes so post-`/compact` slicing cuts full-file re-reads by **-89.6%** with zero stale dedup stubs.
 - **Zero dependencies** — Pure Python 3.10+ standard library for Python, Go, and Rust (optional Node.js 18+ for native TypeScript/JavaScript AST). No Docker, no vector DB, no API keys.
 
 ---
@@ -98,17 +99,27 @@ python scripts/vibe.py split experiment . --provider claude
 
 ### Compression Results (180-Entry Data + Logic Module)
 
-| Operation | Baseline | **Dogflooded `v1.5`** | Measured Reduction |
+| Operation | Baseline | **Dogflooded `v1.5.1`** | Measured Reduction |
 | :--- | ---: | ---: | :--- |
 | Whole file read | 3,559 tok | — | baseline |
 | Single symbol slice (logic scan) | 2,831 tok (full slice) | **156 tok** (`skeleton+minify`) | **-94.5%** vs full slice (**-95.6%** vs file) |
 | Repeat symbol slice in same session | 2,831 tok (full slice) | **72 tok** (SHA-256 receipt) | **-97.5%** vs repeat slice |
 | Edit tool-call **output** tokens | 5,675 output tok (`target`) | **2,857 output tok** (`symbol`) | **-49.7% expensive output tokens** |
 
+### Standardized `/compact` Handoff Benchmark (`v1.5.1`)
+
+**Task:** Resume work across `vibe_mcp_server.py` + `scripts/vibe_mcp_schemas.py` after `/compact` without hitting stale in-RAM session-dedup stubs.
+
+| Operation | Tokens | Measured Reduction |
+| :--- | ---: | :--- |
+| Raw full-file re-read after `/compact` | 14,718 tok | baseline |
+| **`vibe_ship(action="compact")`** handoff + dedup flush | **113 tok** | **-99.2%** |
+| Handoff + on-demand active symbol slice | **1,530 tok** | **-89.6%** (**0** stale dedup stubs) |
+
 **Verify on your own codebase in one command:**
 
 ```bash
-python benchmarks/run_bench.py                 # Reproduce both tables above live
+python benchmarks/run_bench.py                 # Reproduce all three tables above live
 python benchmarks/run_bench.py /path/to/repo   # Measure Dogflooded on your own repo
 ```
 
@@ -157,7 +168,7 @@ $ python scripts/vibe.py slice vibe_mcp_server.py::_resolve_scripts_dir --raw-un
 | **Core** | `vibe_orient` | AST symbol map, ranked context pack, call-graph trace, cycles, hotspots, heuristic audit, and session SHA-256 dedup |
 | **Core** | `vibe_slice` | Multi-symbol / line-range slicing with `skeleton=true` literal folding, batch `search_queries`, live SHA-256 dedup, and `raw_unredacted=true` |
 | **Core** | `vibe_edit_and_ship` | Atomic multi-file apply/undo (including zero-target AST `symbol` / `start_line..end_line` edits with `expect_sha256`) and dry-run codemods |
-| **Core** | `vibe_ship` | Pre-ship verify gate (changed-files baseline), semantic diff, `token_tree` repo breakdown, **`session_audit` transcript leak detector**, meter, handoff, and AST sharding |
+| **Core** | `vibe_ship` | Pre-ship verify gate (changed-files baseline), semantic diff, `token_tree` repo breakdown, **`compact` handoff + dedup flush**, **`session_audit` transcript leak detector**, meter, and AST sharding |
 | **Optional** | `vibe_run` | Timeout-protected (`120s`) compressed command runner with `site-packages`/`node_modules` stack-trace folding and localhost smoke probe |
 | **Optional** | `vibe_generate` | Deterministic WCAG design tokens, project blueprints, and AST-derived test stubs |
 
@@ -181,7 +192,7 @@ $ python scripts/vibe.py slice vibe_mcp_server.py::_resolve_scripts_dir --raw-un
 
 ## Tests
 
-31 automated unit tests on Ubuntu and Windows CI:
+32 automated unit tests on Ubuntu and Windows CI:
 
 ```bash
 python -m unittest discover -s tests -v

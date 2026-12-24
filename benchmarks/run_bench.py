@@ -151,6 +151,44 @@ def bench_v12_data_module() -> Dict[str, Any]:
         }
 
 
+def bench_compact_handoff() -> Dict[str, Any]:
+    """Benchmark standardized pre-/compact handoff + session-dedup flush vs raw re-read."""
+    f_server = (REPO_ROOT / "vibe_mcp_server.py").read_text(encoding="utf-8")
+    f_schemas = (REPO_ROOT / "scripts" / "vibe_mcp_schemas.py").read_text(encoding="utf-8")
+    raw_resume_tok = vc.estimate_tokens(f_server) + vc.estimate_tokens(f_schemas)
+
+    srv._SESSION_SENT_HASHES.clear()
+    srv._handle_vibe_slice(
+        {
+            "root": str(REPO_ROOT),
+            "targets": ["vibe_mcp_server.py::_handle_vibe_ship"],
+            "raw_unredacted": True,
+        }
+    )
+    pre_flush_count = len(srv._SESSION_SENT_HASHES)
+    compact_out, _ = srv._handle_vibe_ship({"path": str(REPO_ROOT), "action": "compact"})
+    post_flush_count = len(srv._SESSION_SENT_HASHES)
+    # Post-compact on-demand slice of only the active target symbol
+    post_slice, _ = srv._handle_vibe_slice(
+        {
+            "root": str(REPO_ROOT),
+            "targets": ["vibe_mcp_server.py::_handle_vibe_ship"],
+            "raw_unredacted": True,
+        }
+    )
+    compact_tok = vc.estimate_tokens(compact_out)
+    resume_tok = compact_tok + vc.estimate_tokens(post_slice)
+
+    return {
+        "name": "standardized_compact_handoff",
+        "raw_resume_tokens": raw_resume_tok,
+        "compact_handoff_tokens": compact_tok,
+        "compact_plus_active_slice_tokens": resume_tok,
+        "flushed_hashes": pre_flush_count - post_flush_count,
+        "post_compact_stale_stub": "ALREADY IN SESSION CONTEXT" in post_slice,
+    }
+
+
 def bench_custom_repo(target_dir: Path) -> Dict[str, Any]:
     """Benchmark Dogflooded on the largest symbol in the largest Python/JS/TS file of target_dir."""
     root = target_dir.resolve()
@@ -238,8 +276,9 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     b1 = bench_self_realistic()
     b2 = bench_v12_data_module()
+    b3 = bench_compact_handoff()
     if args.json:
-        print(json.dumps({"realistic": b1, "v12_data_module": b2}, indent=2))
+        print(json.dumps({"realistic": b1, "v12_data_module": b2, "compact_handoff": b3}, indent=2))
         return 0
 
     print("# 1. Realistic Benchmark (vibe_apply.py + vibe_codemod.py, {:,} lines)".format(b1["total_lines"]))
@@ -266,6 +305,20 @@ def main(argv: Optional[list[str]] = None) -> int:
         b2["edit_target_output_tokens"],
         b2["edit_symbol_output_tokens"],
         _pct(b2["edit_symbol_output_tokens"], b2["edit_target_output_tokens"]),
+    ))
+
+    print("\n# 3. Standardized /compact Handoff Benchmark (vibe_mcp_server.py + vibe_mcp_schemas.py)")
+    print("| Operation | Tokens | Reduction |")
+    print("| :--- | ---: | ---: |")
+    rr = b3["raw_resume_tokens"]
+    print("| Raw full-file re-read after `/compact` | {:,} | baseline |".format(rr))
+    print("| `vibe_ship(action=\"compact\")` handoff + dedup flush | {:,} | {} |".format(
+        b3["compact_handoff_tokens"], _pct(b3["compact_handoff_tokens"], rr)
+    ))
+    print("| Handoff + on-demand active symbol slice | {:,} | {} (stale stubs: {}) |".format(
+        b3["compact_plus_active_slice_tokens"],
+        _pct(b3["compact_plus_active_slice_tokens"], rr),
+        "YES" if b3["post_compact_stale_stub"] else "0",
     ))
     return 0
 

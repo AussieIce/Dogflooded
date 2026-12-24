@@ -185,6 +185,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                         "snapshot",
                         "token_tree",
                         "session_audit",
+                        "compact",
                         "meter",
                         "handoff",
                         "split_shard",

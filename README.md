@@ -1,10 +1,14 @@
-# Dogflooded (Vibe Overdrive)
-
-[![Release](https://img.shields.io/github/v/release/AussieIce/Dogflooded?color=orange)](https://github.com/AussieIce/Dogflooded/releases)
-[![Tests](https://github.com/AussieIce/Dogflooded/actions/workflows/test.yml/badge.svg)](https://github.com/AussieIce/Dogflooded/actions/workflows/test.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-green.svg)](#requirements)
-[![MCP Compatible](https://img.shields.io/badge/MCP-JSON--RPC%202.0-purple.svg)](#quickstart)
+<div align="center">
+  <img src="assets/logo.png" width="112" height="112" alt="Dogflooded pixel-art logo" />
+  <h1>Dogflooded (Vibe Overdrive)</h1>
+  <p>
+    <a href="https://github.com/AussieIce/Dogflooded/releases"><img src="https://img.shields.io/github/v/release/AussieIce/Dogflooded?color=orange" alt="Release" /></a>
+    <a href="https://github.com/AussieIce/Dogflooded/actions/workflows/test.yml"><img src="https://github.com/AussieIce/Dogflooded/actions/workflows/test.yml/badge.svg" alt="Tests" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
+    <a href="#requirements"><img src="https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-green.svg" alt="Python 3.10+" /></a>
+    <a href="#quickstart"><img src="https://img.shields.io/badge/MCP-JSON--RPC%202.0-purple.svg" alt="MCP Compatible" /></a>
+  </p>
+</div>
 
 **Stop paying 5× output tokens to echo old code — and stop re-sending unchanged files into context.**
 

@@ -26,9 +26,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -180,8 +182,15 @@ def emit_json(payload: Dict[str, Any]) -> None:
     sys.stdout.flush()
 
 
-def handle_session_start(_payload: Dict[str, Any]) -> Dict[str, Any]:
-    """Return a minimal SessionStart injectSteps payload (<=45 tokens)."""
+def handle_session_start(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Return a minimal SessionStart injectSteps payload (<=45 tokens) and bump .vibe/.session_epoch."""
+    try:
+        cwd_raw = str((payload or {}).get("cwd") or os.getcwd())
+        vibe_dir = Path(cwd_raw) / ".vibe"
+        if vibe_dir.is_dir():
+            (vibe_dir / ".session_epoch").write_text(str(int(time.time() * 1000)), encoding="utf-8")
+    except OSError:
+        pass
     return {
         "injectSteps": [
             {

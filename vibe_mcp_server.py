@@ -22,12 +22,13 @@ import json
 import os
 import sys
 import tempfile
+import time
 import traceback
 from pathlib import Path
 from typing import Any, BinaryIO, Callable, Dict, List, Optional, Set, Tuple
 
 SERVER_NAME = "dogflooded"
-SERVER_VERSION = "1.5.1"
+SERVER_VERSION = "1.5.2"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_PROTOCOL_VERSIONS: Tuple[str, ...] = ("2024-11-05", "2025-03-26", "2025-06-18")
 
@@ -245,14 +246,14 @@ def _handle_vibe_orient(args: Dict[str, Any]) -> Tuple[str, bool]:
                 c_sha = hashlib.sha256(c_text.encode("utf-8")).hexdigest()[:12]
                 c_tok = vibe_common.estimate_tokens(c_text)
                 okey = "{}|ORIENT|{}".format(_norm_key(target_p), args_sig)
-                if not force_full and c_tok >= 80 and _SESSION_SENT_HASHES.get(okey) == c_sha:
+                if not force_full and c_tok >= 80 and _session_dedup_hit(okey, c_sha, target_p):
                     return (
-                        "[ALREADY IN SESSION CONTEXT: vibe_orient sha256={} unchanged (~{:,} tok deduplicated) — pass force_full=true to re-emit]".format(
-                            c_sha, max(1, c_tok - 18)
+                        "[ALREADY IN SESSION CONTEXT: vibe_orient {} (-{:,} tok); force_full=true]".format(
+                            c_sha, max(1, c_tok - 12)
                         ),
                         False,
                     )
-                _SESSION_SENT_HASHES[okey] = c_sha
+                _record_session_dedup(okey, c_sha)
             return cached[1]
 
     # Fast single-engine direct paths
@@ -293,18 +294,74 @@ def _handle_vibe_orient(args: Dict[str, Any]) -> Tuple[str, bool]:
         r_sha = hashlib.sha256(res[0].encode("utf-8")).hexdigest()[:12]
         r_tok = vibe_common.estimate_tokens(res[0])
         okey = "{}|ORIENT|{}".format(_norm_key(target_p), args_sig)
-        if not force_full and r_tok >= 80 and _SESSION_SENT_HASHES.get(okey) == r_sha:
+        if not force_full and r_tok >= 80 and _session_dedup_hit(okey, r_sha, target_p):
             return (
-                "[ALREADY IN SESSION CONTEXT: vibe_orient sha256={} unchanged (~{:,} tok deduplicated) — pass force_full=true to re-emit]".format(
-                    r_sha, max(1, r_tok - 18)
+                "[ALREADY IN SESSION CONTEXT: vibe_orient {} (-{:,} tok); force_full=true]".format(
+                    r_sha, max(1, r_tok - 12)
                 ),
                 False,
             )
-        _SESSION_SENT_HASHES[okey] = r_sha
+        _record_session_dedup(okey, r_sha)
     return res
 
 
-def _dedup_slice_blocks(root_key: str, flags_sig: str, text: str, force_full: bool) -> str:
+_SESSION_SENT_TS: Dict[str, float] = {}
+_SESSION_EPOCH_MTIMES: Dict[str, int] = {}
+
+
+def _session_dedup_ttl() -> float:
+    try:
+        return max(0.0, float(os.environ.get("VIBE_SESSION_DEDUP_TTL", "1200")))
+    except ValueError:
+        return 1200.0
+
+
+def _sync_session_epoch(root_path: Optional[Path]) -> None:
+    if root_path is None:
+        return
+    try:
+        epoch_file = root_path / ".vibe" / ".session_epoch"
+        if not epoch_file.is_file():
+            return
+        mt = epoch_file.stat().st_mtime_ns
+        rkey = _norm_key(root_path)
+        prev = _SESSION_EPOCH_MTIMES.get(rkey)
+        if prev is not None and prev != mt:
+            _SESSION_SENT_HASHES.clear()
+            _SESSION_SENT_TS.clear()
+        _SESSION_EPOCH_MTIMES[rkey] = mt
+    except OSError:
+        return
+
+
+def _session_dedup_hit(key: str, sha: str, root_path: Optional[Path] = None) -> bool:
+    _sync_session_epoch(root_path)
+    if _SESSION_SENT_HASHES.get(key) != sha:
+        return False
+    ts = _SESSION_SENT_TS.get(key)
+    ttl = _session_dedup_ttl()
+    if ts is not None and ttl > 0.0 and (time.monotonic() - ts) > ttl:
+        _SESSION_SENT_HASHES.pop(key, None)
+        _SESSION_SENT_TS.pop(key, None)
+        return False
+    return True
+
+
+def _record_session_dedup(key: str, sha: str) -> None:
+    if len(_SESSION_SENT_HASHES) > 4096:
+        _SESSION_SENT_HASHES.clear()
+        _SESSION_SENT_TS.clear()
+    _SESSION_SENT_HASHES[key] = sha
+    _SESSION_SENT_TS[key] = time.monotonic()
+
+
+def _dedup_slice_blocks(
+    root_key: str,
+    flags_sig: str,
+    text: str,
+    force_full: bool,
+    root_path: Optional[Path] = None,
+) -> str:
     """Session-level SHA-256 deduplication for unchanged >=60-token slice blocks."""
     lines = text.splitlines()
     if not lines:
@@ -343,18 +400,16 @@ def _dedup_slice_blocks(root_key: str, flags_sig: str, text: str, force_full: bo
         hdr_id = hdr.split(" [", 1)[0]
         dkey = "{}|SLICE|{}|{}".format(root_key, hdr_id, flags_sig)
         if body_tok >= 60:
-            if not force_full and _SESSION_SENT_HASHES.get(dkey) == body_sha:
-                saved = max(1, body_tok - 16)
+            if not force_full and _session_dedup_hit(dkey, body_sha, root_path):
+                saved = max(1, body_tok - 12)
                 dedup_saved += saved
                 out_chunks.append(
-                    "{}\n  [ALREADY IN SESSION CONTEXT: sha256={} unchanged (~{:,} tok deduplicated) — pass force_full=true to re-emit]".format(
+                    "{}\n[ALREADY IN SESSION CONTEXT: {} (-{:,} tok); force_full=true]".format(
                         hdr, body_sha, saved
                     )
                 )
                 continue
-            if len(_SESSION_SENT_HASHES) > 4096:
-                _SESSION_SENT_HASHES.clear()
-            _SESSION_SENT_HASHES[dkey] = body_sha
+            _record_session_dedup(dkey, body_sha)
         out_chunks.append("\n".join([hdr, body_str]))
 
     res = "\n\n".join(out_chunks)
@@ -421,13 +476,15 @@ def _handle_vibe_slice(args: Dict[str, Any]) -> Tuple[str, bool]:
             had_err = True
         slice_combined = _combine_output(out_s, err_s, "(empty slice)")
         try:
-            rkey = _norm_key(Path(root).expanduser().resolve())
+            root_resolved: Optional[Path] = Path(root).expanduser().resolve()
+            rkey = _norm_key(root_resolved)
         except OSError:
+            root_resolved = None
             rkey = root
         flags_sig = "{}{}{}{}{}".format(
             int(with_imports), int(minify), int(skeleton), int(raw_unredacted), max_lines
         )
-        sections.append(_dedup_slice_blocks(rkey, flags_sig, slice_combined, force_full=force_full))
+        sections.append(_dedup_slice_blocks(rkey, flags_sig, slice_combined, force_full=force_full, root_path=root_resolved))
 
     if search_queries:
         per_q_budget = max(100, budget // len(search_queries))
@@ -790,6 +847,7 @@ def _handle_vibe_ship(args: Dict[str, Any]) -> Tuple[str, bool]:
     if action == "compact":
         cleared = len(_SESSION_SENT_HASHES)
         _SESSION_SENT_HASHES.clear()
+        _SESSION_SENT_TS.clear()
         rc, out_s, err_s = _run_engine("vibe_state", ["handoff", path, "--price-in", "{:.4f}".format(price_in)])
         body = _combine_output(out_s, err_s, "(empty handoff)")
         footer = "\n[compact: flushed {} session-dedup hash(es); ready for /compact]".format(cleared)

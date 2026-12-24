@@ -33,11 +33,11 @@
 
 Most coding agents burn tokens in three predictable places: reading giant data tables inside functions, re-reading unchanged symbols in the same session, and echoing old `target` code in expensive output tokens during edits.
 
-- **Fold data, keep logic (`-94.5%`)** — `vibe_slice(..., skeleton=true)` collapses `>=10`-line arrays, dicts, and string literals to head + tail while preserving 100% of signatures and control flow.
-- **Never re-send unchanged code (`-97.5%`)** — Live SHA-256 session deduplication returns a 1-line receipt on repeat reads and auto-invalidates the instant a single byte changes on disk.
+- **Fold data, keep logic (`-95.2%`)** — `vibe_slice(..., skeleton=true, minify=true)` collapses `>=10`-line arrays, dicts, and string literals, drops blank lines, compresses 4-space indentation, and strips line-number padding while preserving 100% of signatures and control flow.
+- **Never re-send unchanged code (`-97.9%`)** — Live SHA-256 session deduplication returns a compact 1-line receipt on repeat reads, auto-invalidates the instant a single byte changes on disk, and auto-expires via TTL / `.vibe/.session_epoch`.
 - **Stop echoing old code in edits (`-49.7%` output tokens)** — Patch by AST `symbol` or `start_line..end_line`, guarded by the `expect_sha256` hash stamped in every slice header.
 - **Audit real session token leaks (`v1.5`)** — `vibe_ship(action="session_audit")` scans Antigravity, Claude Code, or Codex JSONL transcripts to pinpoint multimodal image spam, full-file rewrite churn, `Target` echo waste, and inline shell bloat.
-- **Standardized `/compact` handoff (`v1.5.1`)** — `vibe_ship(action="compact")` emits a ~113-token state/git handoff pack and flushes stale in-RAM session-dedup hashes so post-`/compact` slicing cuts full-file re-reads by **-89.6%** with zero stale dedup stubs.
+- **Standardized `/compact` handoff (`v1.5.2`)** — `vibe_ship(action="compact")` emits a ~116-token state/git handoff pack and flushes stale in-RAM session-dedup hashes (plus automatic 20-min TTL & `.vibe/.session_epoch` auto-flush) so post-`/compact` slicing cuts full-file re-reads by **-89.8%** with zero stale dedup stubs.
 - **Zero dependencies** — Pure Python 3.10+ standard library for Python, Go, and Rust (optional Node.js 18+ for native TypeScript/JavaScript AST). No Docker, no vector DB, no API keys.
 
 ---
@@ -93,28 +93,28 @@ python scripts/vibe.py split experiment . --provider claude
 | :--- | ---: | ---: | ---: | ---: |
 | Reading both files in full | 2 | 23,404 | baseline | — |
 | Careful agent (`grep` + 3 manual partial reads, 205 lines) | 4 | 1,946 | -91.7% | baseline |
-| **Dogflooded `v1.5`** (`search_queries` + `slice --raw-unredacted`) | **2** | **1,440** | **-93.8%** | **-26.0% & 2× fewer round-trips** |
-| **Dogflooded `v1.5`** (`search_queries` + `slice --skeleton --minify`) | **2** | **1,361** | **-94.2%** | **-30.1% & 2× fewer round-trips** |
-| **Dogflooded `v1.5`** repeat slice in same session (SHA-256 dedup) | **1** | **138** | **-99.4%** | **-92.9%** (unchanged bytes) |
+| **Dogflooded `v1.5.2`** (`search_queries` + `slice --raw-unredacted`) | **2** | **1,440** | **-93.8%** | **-26.0% & 2× fewer round-trips** |
+| **Dogflooded `v1.5.2`** (`search_queries` + `slice --skeleton --minify`) | **2** | **1,184** | **-94.9%** | **-39.2% & 2× fewer round-trips** |
+| **Dogflooded `v1.5.2`** repeat slice in same session (SHA-256 dedup) | **1** | **111** | **-99.5%** | **-94.3%** (unchanged bytes) |
 
 ### Compression Results (180-Entry Data + Logic Module)
 
-| Operation | Baseline | **Dogflooded `v1.5.1`** | Measured Reduction |
+| Operation | Baseline | **Dogflooded `v1.5.2`** | Measured Reduction |
 | :--- | ---: | ---: | :--- |
 | Whole file read | 3,559 tok | — | baseline |
-| Single symbol slice (logic scan) | 2,831 tok (full slice) | **156 tok** (`skeleton+minify`) | **-94.5%** vs full slice (**-95.6%** vs file) |
-| Repeat symbol slice in same session | 2,831 tok (full slice) | **72 tok** (SHA-256 receipt) | **-97.5%** vs repeat slice |
+| Single symbol slice (logic scan) | 2,831 tok (full slice) | **135 tok** (`skeleton+minify`) | **-95.2%** vs full slice (**-96.2%** vs file) |
+| Repeat symbol slice in same session | 2,831 tok (full slice) | **59 tok** (SHA-256 receipt) | **-97.9%** vs repeat slice |
 | Edit tool-call **output** tokens | 5,675 output tok (`target`) | **2,857 output tok** (`symbol`) | **-49.7% expensive output tokens** |
 
-### Standardized `/compact` Handoff Benchmark (`v1.5.1`)
+### Standardized `/compact` Handoff Benchmark (`v1.5.2`)
 
 **Task:** Resume work across `vibe_mcp_server.py` + `scripts/vibe_mcp_schemas.py` after `/compact` without hitting stale in-RAM session-dedup stubs.
 
 | Operation | Tokens | Measured Reduction |
 | :--- | ---: | :--- |
-| Raw full-file re-read after `/compact` | 14,718 tok | baseline |
-| **`vibe_ship(action="compact")`** handoff + dedup flush | **113 tok** | **-99.2%** |
-| Handoff + on-demand active symbol slice | **1,530 tok** | **-89.6%** (**0** stale dedup stubs) |
+| Raw full-file re-read after `/compact` | 15,121 tok | baseline |
+| **`vibe_ship(action="compact")`** handoff + dedup flush | **116 tok** | **-99.2%** |
+| Handoff + on-demand active symbol slice | **1,544 tok** | **-89.8%** (**0** stale dedup stubs) |
 
 **Verify on your own codebase in one command:**
 
@@ -192,7 +192,7 @@ $ python scripts/vibe.py slice vibe_mcp_server.py::_resolve_scripts_dir --raw-un
 
 ## Tests
 
-32 automated unit tests on Ubuntu and Windows CI:
+33 automated unit tests on Ubuntu and Windows CI:
 
 ```bash
 python -m unittest discover -s tests -v

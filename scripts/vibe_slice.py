@@ -612,20 +612,26 @@ def minify_pairs(
                 ):
                     continue
 
-        # 4. Collapse consecutive blank lines
+        # 4. Drop blank lines in minified output (line numbers preserve structure)
         if stripped == "":
-            if prev_blank:
-                continue
-            prev_blank = True
-            out.append((ln, txt))
-        else:
-            prev_blank = False
-            out.append((ln, txt))
+            continue
+        prev_blank = False
+        out.append((ln, txt.rstrip()))
 
-    while out and out[0][1].strip() == "":
-        out.pop(0)
-    while out and out[-1][1].strip() == "":
-        out.pop()
+    # 5. Dedent common leading indent & compress 4-space steps -> 1-space (preserves nesting)
+    if out:
+        indents = [len(t) - len(t.lstrip(" ")) for _, t in out if t.strip() and not t.startswith("\t")]
+        base_indent = min(indents) if indents else 0
+        compacted: List[Tuple[int, str]] = []
+        for ln, t in out:
+            if not t.startswith("\t"):
+                lead = len(t) - len(t.lstrip(" "))
+                rel_indent = max(0, lead - base_indent)
+                step = 4 if rel_indent >= 4 and rel_indent % 4 == 0 else (2 if rel_indent >= 2 and rel_indent % 2 == 0 else 1)
+                new_lead = rel_indent // step
+                t = (" " * new_lead) + t.lstrip(" ")
+            compacted.append((ln, t))
+        out = compacted
 
     return out
 
@@ -634,19 +640,25 @@ def _format_numbered(
     pairs: List[Tuple[int, str]],
     max_lines: int,
     mark_gaps: bool = False,
+    compact: bool = False,
 ) -> List[str]:
     if not pairs:
         return []
     max_ln = pairs[-1][0]
     width = max(4, len(str(max_ln)))
-    fmt = "{:>" + str(width) + "d}| {}"
+    fmt = "{}|{}" if compact else ("{:>" + str(width) + "d}| {}")
 
     def _render_chunk(chunk: List[Tuple[int, str]]) -> List[str]:
         lines_out: List[str] = []
         prev_ln: Optional[int] = None
         for ln, txt in chunk:
-            if mark_gaps and prev_ln is not None and (ln - prev_ln) > 1:
-                lines_out.append(" " * width + "| ... ({} omitted)".format(ln - prev_ln - 1))
+            if mark_gaps and prev_ln is not None:
+                gap = ln - prev_ln - 1
+                if compact:
+                    if gap >= 3:
+                        lines_out.append("...({}L)".format(gap))
+                elif gap >= 1:
+                    lines_out.append(" " * width + "| ... ({} omitted)".format(gap))
             lines_out.append(fmt.format(ln, txt))
             prev_ln = ln
         return lines_out
@@ -812,7 +824,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e), rel=rel)
                 sha12 = _span_sha12(lines, active_sym["start"], active_sym["end"])
                 hdr = "=== {}::{} [L{}-{} | sha256={}] ===".format(rel, active_sym["qualname"], active_sym["start"], active_sym["end"], sha12)
-                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton))))
+                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton), compact=args.minify)))
             if len(hits) > 3:
                 others = ", ".join(
                     "{}::{}[L{}]".format(vc.rel_posix(p, root_dir), s["qualname"], s["start"])
@@ -848,7 +860,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e), rel=rel)
             sha12 = _span_sha12(lines, req_s, min(len(lines), req_e))
             hdr = "=== {} [L{}-{} of {} | sha256={}] ===".format(rel, req_s, req_e, len(lines), sha12)
-            out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton))))
+            out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton), compact=args.minify)))
 
         elif mode == "file_symbol":
             sym_query = parsed["symbol"]
@@ -867,14 +879,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                 pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e), rel=rel)
                 sha12 = _span_sha12(lines, sym["start"], sym["end"])
                 hdr = "=== {}::{} [L{}-{} | sha256={}] ===".format(rel, sym["qualname"], sym["start"], sym["end"], sha12)
-                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton))))
+                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton), compact=args.minify)))
 
         else:
             # Whole file target: full file if small, otherwise compact outline + head/tail preview
             if len(lines) <= max_lines:
                 pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, 1, len(lines)))
                 hdr = "=== {} ({}L) ===".format(rel, len(lines))
-                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=args.minify)))
+                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=args.minify, compact=args.minify)))
             else:
                 rec = vm.parse_file_symbols(fpath, root_dir, text=text)
                 block = ["=== {} ({}L > max-lines {}; outline + preview) ===".format(rel, len(lines), max_lines)]
@@ -884,9 +896,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                 tail_start = max(21, len(lines) - 14)
                 tail_pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, tail_start, len(lines)))
                 block.append("--- head (L1-20) ---")
-                block.extend(_format_numbered(head_pairs, 20, mark_gaps=args.minify))
+                block.extend(_format_numbered(head_pairs, 20, mark_gaps=args.minify, compact=args.minify))
                 block.append("--- tail (L{}-{}) ---".format(tail_start, len(lines)))
-                block.extend(_format_numbered(tail_pairs, 15, mark_gaps=args.minify))
+                block.extend(_format_numbered(tail_pairs, 15, mark_gaps=args.minify, compact=args.minify))
                 block.append("Tip: slice a symbol with `{}::<Symbol>` or lines with `{}:start-end`".format(rel, rel))
                 out_blocks.append("\n".join(block))
 

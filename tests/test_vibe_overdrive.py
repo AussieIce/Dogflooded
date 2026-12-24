@@ -897,12 +897,40 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
         mod = _load_mcp_module()
         with tempfile.TemporaryDirectory() as td:
             mod._SESSION_SENT_HASHES.clear()
+            mod._SESSION_SENT_TS.clear()
             mod._SESSION_SENT_HASHES["dummy|SLICE|a"] = "deadbeef"
             mod._SESSION_SENT_HASHES["dummy|ORIENT|b"] = "cafebabe"
             out, is_err = mod._handle_vibe_ship({"path": td, "action": "compact"})
             self.assertFalse(is_err)
             self.assertEqual(len(mod._SESSION_SENT_HASHES), 0)
             self.assertIn("flushed 2 session-dedup hash(es)", out)
+
+    def test_session_dedup_ttl_and_epoch_auto_flush(self) -> None:
+        mod = _load_mcp_module()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / ".vibe").mkdir()
+            epoch = root / ".vibe" / ".session_epoch"
+            epoch.write_text("1", encoding="utf-8")
+            mod._SESSION_SENT_HASHES.clear()
+            mod._SESSION_SENT_TS.clear()
+            mod._SESSION_EPOCH_MTIMES.clear()
+
+            # Record hit and verify active
+            mod._record_session_dedup("k1", "sha1")
+            self.assertTrue(mod._session_dedup_hit("k1", "sha1", root))
+
+            # Expire via TTL
+            mod._SESSION_SENT_TS["k1"] = mod.time.monotonic() - 5000.0
+            self.assertFalse(mod._session_dedup_hit("k1", "sha1", root))
+
+            # Epoch file mtime change flushes all session hashes automatically
+            mod._record_session_dedup("k2", "sha2")
+            self.assertTrue(mod._session_dedup_hit("k2", "sha2", root))
+            st = epoch.stat()
+            os.utime(str(epoch), ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+            self.assertFalse(mod._session_dedup_hit("k2", "sha2", root))
+            self.assertEqual(len(mod._SESSION_SENT_HASHES), 0)
 
 
 if __name__ == "__main__":

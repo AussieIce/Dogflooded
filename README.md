@@ -95,9 +95,9 @@ python scripts/vibe.py split experiment . --provider claude
 | **Dogflooded `v1.4`** (`search_queries` + `slice --skeleton --minify`) | **2** | **1,361** | **-94.2%** | **-30.1% & 2× fewer round-trips** |
 | **Dogflooded `v1.4`** repeat slice in same session (SHA-256 dedup) | **1** | **138** | **-99.4%** | **-92.9%** (unchanged bytes) |
 
-### v1.4.0 Compression Results (180-Entry Data + Logic Module)
+### Compression Results (180-Entry Data + Logic Module)
 
-| Operation | Baseline | **`v1.4.0`** | Measured Reduction |
+| Operation | Baseline | **Dogflooded `v1.4`** | Measured Reduction |
 | :--- | ---: | ---: | :--- |
 | Whole file read | 3,559 tok | — | baseline |
 | Single symbol slice (logic scan) | 2,831 tok (full slice) | **156 tok** (`skeleton+minify`) | **-94.5%** vs full slice (**-95.6%** vs file) |
@@ -112,7 +112,7 @@ python benchmarks/run_bench.py /path/to/repo   # Measure Dogflooded on your own 
 ```
 
 <details>
-<summary><strong>View live v1.4.0 terminal output</strong></summary>
+<summary><strong>View live terminal output</strong></summary>
 
 ```console
 $ python scripts/vibe.py slice vibe_mcp_server.py::_resolve_scripts_dir --raw-unredacted --no-telemetry

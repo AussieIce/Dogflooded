@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/logo.png" width="112" height="112" alt="Dogflooded pixel-art logo" />
+  <img src="assets/logo.gif" width="128" height="128" alt="Dogflooded animated 8-bit pixel-art logo" />
   <h1>Dogflooded (Vibe Overdrive)</h1>
   <p>
     <a href="https://github.com/AussieIce/Dogflooded/releases"><img src="https://img.shields.io/github/v/release/AussieIce/Dogflooded?color=orange" alt="Release" /></a>

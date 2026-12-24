@@ -21,6 +21,7 @@ if str(REPO_ROOT) not in sys.path:
 if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
+import vibe_app_filter as vaf  # noqa: E402
 import vibe_common as vc  # noqa: E402
 import vibe_map as vm  # noqa: E402
 import vibe_mcp_server as srv  # noqa: E402
@@ -189,6 +190,45 @@ def bench_compact_handoff() -> Dict[str, Any]:
     }
 
 
+def bench_connected_apps() -> Dict[str, Any]:
+    """Benchmark v1.6.0 connected-app compression across Blender, Photoshop, and Chrome."""
+    # 1. Realistic Blender 300-frame headless render log + vertex float dump
+    blender_lines = ["Read blend: /scene/studio.blend"]
+    for i in range(1, 301):
+        blender_lines.append(f"Fra:{i} Mem:148.22M (Peak 162.10M) | Time:00:00.38 | Rendering 32 / 32 samples")
+        blender_lines.append(f"00:{i:02d}.120  render           | Saved: '/out/frame_{i:04d}.jpg'")
+    blender_lines.append("vertices = [" + ", ".join(f"{i * 0.125:.3f}" for i in range(60)) + "]")
+    blender_lines.append("Error: missing texture 'env_hdri.exr'")
+    blender_raw = "\n".join(blender_lines)
+    _, b_meta = vaf.filter_payload(blender_raw, app="blender")
+
+    # 2. Realistic Photoshop / PSD 80-layer metadata dump + inline base64 preview
+    ps_lines = ["Photoshop Document: hero_banner.psd (1920x1080, RGB/8)"]
+    for i in range(1, 81):
+        ps_lines.append(f'  Layer #{i:02d}: "Icon_{i:02d}" (visible=true, opacity=100%, blendMode=normal, bounds=[0,0,64,64])')
+    ps_lines.append("thumbnail=data:image/png;base64," + ("A" * 4000))
+    ps_lines.append("Warning: Missing font 'SFProDisplay-Bold'")
+    ps_raw = "\n".join(ps_lines)
+    _, p_meta = vaf.filter_payload(ps_raw, app="photoshop")
+
+    # 3. Realistic Chrome / Playwright accessibility tree (120 sibling rows + base64 + empty wrappers)
+    chrome_lines = ['uid=1_0 RootWebArea "Dashboard — App"']
+    for i in range(1, 121):
+        chrome_lines.append(f'  uid=2_{i} generic ""')
+        chrome_lines.append(f'  uid=3_{i} listitem "Order #{1000 + i} — Completed ($49.00)"')
+    chrome_lines.append('  img src="data:image/png;base64,' + ("B" * 4000) + '"')
+    chrome_lines.append('  uid=9_9 button "Checkout" (Error: 500 Internal Server Error)')
+    chrome_raw = "\n".join(chrome_lines)
+    _, c_meta = vaf.filter_payload(chrome_raw, app="chrome")
+
+    return {
+        "name": "connected_apps_v16",
+        "blender": b_meta,
+        "photoshop": p_meta,
+        "chrome": c_meta,
+    }
+
+
 def bench_custom_repo(target_dir: Path) -> Dict[str, Any]:
     """Benchmark Dogflooded on the largest symbol in the largest Python/JS/TS file of target_dir."""
     root = target_dir.resolve()
@@ -277,8 +317,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     b1 = bench_self_realistic()
     b2 = bench_v12_data_module()
     b3 = bench_compact_handoff()
+    b4 = bench_connected_apps()
     if args.json:
-        print(json.dumps({"realistic": b1, "v12_data_module": b2, "compact_handoff": b3}, indent=2))
+        print(json.dumps({"realistic": b1, "v12_data_module": b2, "compact_handoff": b3, "connected_apps": b4}, indent=2))
         return 0
 
     print("# 1. Realistic Benchmark (vibe_apply.py + vibe_codemod.py, {:,} lines)".format(b1["total_lines"]))
@@ -320,6 +361,13 @@ def main(argv: Optional[list[str]] = None) -> int:
         _pct(b3["compact_plus_active_slice_tokens"], rr),
         "YES" if b3["post_compact_stale_stub"] else "0",
     ))
+
+    print("\n# 4. Connected-App Compression Benchmark (Blender, Photoshop, Chrome)")
+    print("| App / Payload | Raw Tokens | Filtered Tokens | Reduction |")
+    print("| :--- | ---: | ---: | ---: |")
+    for label, key in [("Blender (300-frame render + floats)", "blender"), ("Photoshop (80-layer PSD + base64)", "photoshop"), ("Chrome (120-row DOM/a11y + base64)", "chrome")]:
+        m = b4[key]
+        print("| {} | {:,} | {:,} | -{}% |".format(label, m["raw_tok"], m["filtered_tok"], m["savings_pct"]))
     return 0
 
 

@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Dict, List, Optional, Set, Tuple
 
 SERVER_NAME = "dogflooded"
-SERVER_VERSION = "1.5.2"
+SERVER_VERSION = "1.6.0"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_PROTOCOL_VERSIONS: Tuple[str, ...] = ("2024-11-05", "2025-03-26", "2025-06-18")
 
@@ -835,6 +835,13 @@ def _handle_vibe_ship(args: Dict[str, Any]) -> Tuple[str, bool]:
     if action == "session_audit":
         rc, out_s, err_s = _run_engine("vibe_session_audit", [path])
         return _combine_output(out_s, err_s, "(session audit complete)"), rc != 0
+
+    if action == "filter_payload":
+        app_hint = tags.split(",")[0].strip().lower() if tags else "auto"
+        if app_hint not in ("auto", "blender", "photoshop", "chrome", "generic"):
+            app_hint = "auto"
+        rc, out_s, err_s = _run_engine("vibe_app_filter", [path, "--app", app_hint])
+        return _combine_output(out_s, err_s, "(filtered empty)"), rc != 0
 
     if action == "meter":
         rc, out_s, err_s = _run_engine("vibe_state", ["meter", path, "--price-in", "{:.4f}".format(price_in)])

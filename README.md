@@ -5,7 +5,7 @@
   <p><strong>Zero-dependency local MCP server for surgical AST slicing, live SHA-256 session dedup, and zero-target symbol edits.</strong></p>
   <p>Works with Claude Code · Claude Desktop · Cursor · OpenAI Codex · Antigravity</p>
   <p>
-    <a href="https://pypi.org/project/dogflooded/"><img src="https://img.shields.io/badge/PyPI-v1.5.2-0a84ff?style=flat-square" alt="PyPI v1.5.2" /></a>
+    <a href="https://pypi.org/project/dogflooded/"><img src="https://img.shields.io/badge/PyPI-v1.6.0-0a84ff?style=flat-square" alt="PyPI v1.6.0" /></a>
     <a href="https://github.com/AussieIce/Dogflooded/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/AussieIce/Dogflooded/test.yml?style=flat-square&label=tests" alt="Tests" /></a>
     <a href="https://github.com/AussieIce/Dogflooded/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-34c759?style=flat-square" alt="License: MIT" /></a>
     <a href="#requirements"><img src="https://img.shields.io/badge/python-3.10%2B%20stdlib%20only-1c1c1e?style=flat-square" alt="Python 3.10+" /></a>
@@ -19,7 +19,7 @@
     <a href="#tests">Tests</a>
   </p>
   <br />
-  <img src="https://raw.githubusercontent.com/AussieIce/Dogflooded/main/assets/demo.svg" width="800" alt="Dogflooded v1.5.2 Terminal Demo" />
+  <img src="https://raw.githubusercontent.com/AussieIce/Dogflooded/main/assets/demo.svg" width="800" alt="Dogflooded v1.6.0 Terminal Demo" />
 </div>
 
 <br />
@@ -37,7 +37,8 @@ Most coding agents burn tokens in three predictable places: reading giant data t
 - **Never re-send unchanged code (`-97.9%`)** — Live SHA-256 session deduplication returns a compact 1-line receipt on repeat reads, auto-invalidates the instant a single byte changes on disk, and auto-expires via TTL / `.vibe/.session_epoch`.
 - **Stop echoing old code in edits (`-49.7%` output tokens)** — Patch by AST `symbol` or `start_line..end_line`, guarded by the `expect_sha256` hash stamped in every slice header.
 - **Audit real session token leaks (`v1.5`)** — `vibe_ship(action="session_audit")` scans Antigravity, Claude Code, or Codex JSONL transcripts to pinpoint multimodal image spam, full-file rewrite churn, `Target` echo waste, and inline shell bloat.
-- **Standardized `/compact` handoff (`v1.5.2`)** — `vibe_ship(action="compact")` emits a ~116-token state/git handoff pack and flushes stale in-RAM session-dedup hashes (plus automatic 20-min TTL & `.vibe/.session_epoch` auto-flush) so post-`/compact` slicing cuts full-file re-reads by **-89.8%** with zero stale dedup stubs.
+- **Standardized `/compact` handoff (`v1.5.2`)** — `vibe_ship(action="compact")` emits a ~114-token state/git handoff pack and flushes stale in-RAM session-dedup hashes (plus automatic 20-min TTL & `.vibe/.session_epoch` auto-flush) so post-`/compact` slicing cuts full-file re-reads by **-89.1%** with zero stale dedup stubs.
+- **Connected-App Compression (`v1.6.0` — Blender, Photoshop, Chrome)** — `vibe_run` auto-detects `blender`, `photoshop`, and `chrome` CLI runs (and `vibe_ship(action="filter_payload")` compresses saved DOM/scene/layer dumps) to collapse frame-render spam (**-99.6%**), PSD layer/base64 bloat (**-96.0%**), and Chrome DOM/a11y sibling trees (**-97.0%**) while keeping 100% of errors and warnings.
 - **Zero dependencies** — Pure Python 3.10+ standard library for Python, Go, and Rust (optional Node.js 18+ for native TypeScript/JavaScript AST). No Docker, no vector DB, no API keys.
 
 ---
@@ -93,33 +94,41 @@ python scripts/vibe.py split experiment . --provider claude
 | :--- | ---: | ---: | ---: | ---: |
 | Reading both files in full | 2 | 23,404 | baseline | — |
 | Careful agent (`grep` + 3 manual partial reads, 205 lines) | 4 | 1,946 | -91.7% | baseline |
-| **Dogflooded `v1.5.2`** (`search_queries` + `slice --raw-unredacted`) | **2** | **1,440** | **-93.8%** | **-26.0% & 2× fewer round-trips** |
-| **Dogflooded `v1.5.2`** (`search_queries` + `slice --skeleton --minify`) | **2** | **1,184** | **-94.9%** | **-39.2% & 2× fewer round-trips** |
-| **Dogflooded `v1.5.2`** repeat slice in same session (SHA-256 dedup) | **1** | **111** | **-99.5%** | **-94.3%** (unchanged bytes) |
+| **Dogflooded `v1.6.0`** (`search_queries` + `slice --raw-unredacted`) | **2** | **1,440** | **-93.8%** | **-26.0% & 2× fewer round-trips** |
+| **Dogflooded `v1.6.0`** (`search_queries` + `slice --skeleton --minify`) | **2** | **1,184** | **-94.9%** | **-39.2% & 2× fewer round-trips** |
+| **Dogflooded `v1.6.0`** repeat slice in same session (SHA-256 dedup) | **1** | **111** | **-99.5%** | **-94.3%** (unchanged bytes) |
 
 ### Compression Results (180-Entry Data + Logic Module)
 
-| Operation | Baseline | **Dogflooded `v1.5.2`** | Measured Reduction |
+| Operation | Baseline | **Dogflooded `v1.6.0`** | Measured Reduction |
 | :--- | ---: | ---: | :--- |
 | Whole file read | 3,559 tok | — | baseline |
 | Single symbol slice (logic scan) | 2,831 tok (full slice) | **135 tok** (`skeleton+minify`) | **-95.2%** vs full slice (**-96.2%** vs file) |
 | Repeat symbol slice in same session | 2,831 tok (full slice) | **59 tok** (SHA-256 receipt) | **-97.9%** vs repeat slice |
 | Edit tool-call **output** tokens | 5,675 output tok (`target`) | **2,857 output tok** (`symbol`) | **-49.7% expensive output tokens** |
 
-### Standardized `/compact` Handoff Benchmark (`v1.5.2`)
+### Standardized `/compact` Handoff Benchmark (`v1.6.0`)
 
 **Task:** Resume work across `vibe_mcp_server.py` + `scripts/vibe_mcp_schemas.py` after `/compact` without hitting stale in-RAM session-dedup stubs.
 
 | Operation | Tokens | Measured Reduction |
 | :--- | ---: | :--- |
-| Raw full-file re-read after `/compact` | 15,121 tok | baseline |
-| **`vibe_ship(action="compact")`** handoff + dedup flush | **116 tok** | **-99.2%** |
-| Handoff + on-demand active symbol slice | **1,544 tok** | **-89.8%** (**0** stale dedup stubs) |
+| Raw full-file re-read after `/compact` | 15,242 tok | baseline |
+| **`vibe_ship(action="compact")`** handoff + dedup flush | **114 tok** | **-99.3%** |
+| Handoff + on-demand active symbol slice | **1,656 tok** | **-89.1%** (**0** stale dedup stubs) |
+
+### Connected-App Compression Benchmark (`v1.6.0` — Blender, Photoshop, Chrome)
+
+| Connected App / Payload | Raw Tokens | **Dogflooded `v1.6.0`** | Measured Reduction |
+| :--- | ---: | ---: | :--- |
+| **Blender** (300-frame render + vertex floats) | 11,350 tok | **47 tok** | **-99.6%** (errors preserved) |
+| **Photoshop** (80-layer PSD + base64 preview) | 3,062 tok | **122 tok** | **-96.0%** (font warnings preserved) |
+| **Chrome** (120-row DOM/a11y + base64) | 3,621 tok | **108 tok** | **-97.0%** (interactive nodes & errors preserved) |
 
 **Verify on your own codebase in one command:**
 
 ```bash
-python benchmarks/run_bench.py                 # Reproduce all three tables above live
+python benchmarks/run_bench.py                 # Reproduce all four tables above live
 python benchmarks/run_bench.py /path/to/repo   # Measure Dogflooded on your own repo
 ```
 
@@ -168,8 +177,8 @@ $ python scripts/vibe.py slice vibe_mcp_server.py::_resolve_scripts_dir --raw-un
 | **Core** | `vibe_orient` | AST symbol map, ranked context pack, call-graph trace, cycles, hotspots, heuristic audit, and session SHA-256 dedup |
 | **Core** | `vibe_slice` | Multi-symbol / line-range slicing with `skeleton=true` literal folding, batch `search_queries`, live SHA-256 dedup, and `raw_unredacted=true` |
 | **Core** | `vibe_edit_and_ship` | Atomic multi-file apply/undo (including zero-target AST `symbol` / `start_line..end_line` edits with `expect_sha256`) and dry-run codemods |
-| **Core** | `vibe_ship` | Pre-ship verify gate (changed-files baseline), semantic diff, `token_tree` repo breakdown, **`compact` handoff + dedup flush**, **`session_audit` transcript leak detector**, meter, and AST sharding |
-| **Optional** | `vibe_run` | Timeout-protected (`120s`) compressed command runner with `site-packages`/`node_modules` stack-trace folding and localhost smoke probe |
+| **Core** | `vibe_ship` | Pre-ship verify gate, semantic diff, `token_tree`, **`compact` handoff + dedup flush**, **`filter_payload` (Blender/Photoshop/Chrome)**, **`session_audit`**, meter, and AST sharding |
+| **Optional** | `vibe_run` | Timeout-protected (`120s`) compressed command runner with stack-trace folding, **auto-detected `blender`/`photoshop`/`chrome` profiles**, and localhost smoke probe |
 | **Optional** | `vibe_generate` | Deterministic WCAG design tokens, project blueprints, and AST-derived test stubs |
 
 ---
@@ -192,7 +201,7 @@ $ python scripts/vibe.py slice vibe_mcp_server.py::_resolve_scripts_dir --raw-un
 
 ## Tests
 
-33 automated unit tests on Ubuntu and Windows CI:
+34 automated unit tests on Ubuntu and Windows CI:
 
 ```bash
 python -m unittest discover -s tests -v

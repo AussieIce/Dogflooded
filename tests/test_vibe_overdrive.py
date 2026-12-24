@@ -932,6 +932,42 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             self.assertFalse(mod._session_dedup_hit("k2", "sha2", root))
             self.assertEqual(len(mod._SESSION_SENT_HASHES), 0)
 
+    def test_connected_app_filters_blender_photoshop_chrome(self) -> None:
+        import vibe_app_filter
+
+        # Blender: 100 frame lines + float array -> collapses frames while preserving Error
+        b_raw = "\n".join(
+            [f"Fra:{i} Mem:140M | Time:00:00.20\n00:01.000 render | Saved: 'frame_{i:04d}.jpg'" for i in range(1, 101)]
+            + ["verts=[" + ",".join(["0.5"] * 20) + "]", "Error: missing shader"]
+        )
+        b_out, b_meta = vibe_app_filter.filter_payload(b_raw, app="blender")
+        self.assertGreater(b_meta["savings_pct"], 85.0)
+        self.assertIn("Error: missing shader", b_out)
+        self.assertIn("20 floats omitted", b_out)
+        self.assertEqual(vibe_run.detect_mode("blender -b --python render.py"), "blender")
+
+        # Photoshop: 40 layer rows + base64 -> collapses layers & base64 while keeping Warning
+        p_raw = "\n".join(
+            [f'Layer #{i:02d}: "Badge_{i:02d}" (opacity=100%, blendMode=normal)' for i in range(1, 41)]
+            + ["preview=data:image/png;base64," + ("A" * 500), "Warning: Missing font 'Inter'"]
+        )
+        p_out, p_meta = vibe_app_filter.filter_payload(p_raw, app="photoshop")
+        self.assertGreater(p_meta["savings_pct"], 75.0)
+        self.assertIn("Missing font", p_out)
+        self.assertIn("base64 omitted", p_out)
+        self.assertEqual(vibe_run.detect_mode("magick convert input.psd out.png"), "photoshop")
+
+        # Chrome: 50 DOM/a11y sibling rows + empty wrappers + base64 -> keeps button & error
+        c_raw = "\n".join(
+            [f'  uid=1_{i} generic ""\n  uid=2_{i} listitem "Row #{i}"' for i in range(1, 51)]
+            + ['img src="data:image/webp;base64,' + ("B" * 500) + '"', 'uid=9_9 button "Pay" (Error: 500)']
+        )
+        c_out, c_meta = vibe_app_filter.filter_payload(c_raw, app="chrome")
+        self.assertGreater(c_meta["savings_pct"], 75.0)
+        self.assertIn('button "Pay"', c_out)
+        self.assertIn("base64 omitted", c_out)
+        self.assertEqual(vibe_run.detect_mode("playwright screenshot https://example.com"), "chrome")
+
 
 if __name__ == "__main__":
     unittest.main()

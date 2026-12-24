@@ -156,7 +156,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
             "properties": {
                 "cmd": {"type": "string", "description": "Shell command to execute and compress."},
                 "cwd": {"type": "string", "default": ".", "description": "Working directory for cmd."},
-                "mode": {"type": "string", "default": "auto", "description": "Compression profile (auto|test|build|git|lint|install|raw)."},
+                "mode": {"type": "string", "default": "auto", "description": "Compression profile (auto|test|build|git|lint|install|blender|photoshop|chrome|raw)."},
                 "probe_url": {"type": "string", "description": "Target http:// or https:// URL to smoke probe."},
                 "probe_api": {"type": "string", "description": "Comma-separated API paths (e.g. '/health,/api/v1')."},
                 "budget": {"type": "integer", "default": 900, "minimum": 100, "description": "Max output token budget."},
@@ -185,6 +185,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                         "snapshot",
                         "token_tree",
                         "session_audit",
+                        "filter_payload",
                         "compact",
                         "meter",
                         "handoff",

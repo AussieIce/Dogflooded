@@ -78,6 +78,8 @@ def audit_transcript(path_str: str) -> Tuple[str, bool]:
     long_cmds = 0
     large_writes = 0
     large_edits = 0
+    app_captures = 0
+    oversized_app_dumps = 0
     total_lines = 0
     total_out_chars = 0
 
@@ -100,6 +102,10 @@ def audit_transcript(path_str: str) -> Tuple[str, bool]:
                 total_out_chars += len(line)
                 if "Showing binary file of type image" in content_s:
                     image_reads += 1
+                if len(content_s) >= 8000 and any(
+                    k in content_s.lower() for k in ("rootwebarea", "listitem", "fra:", "data:image/", "layer #", "blendmode")
+                ):
+                    oversized_app_dumps += 1
 
             for name, args in _iter_tool_calls(rec):
                 raw_args = json.dumps(args, ensure_ascii=False)
@@ -125,6 +131,8 @@ def audit_transcript(path_str: str) -> Tuple[str, bool]:
                     cmd_s = str(args.get("CommandLine") or args.get("command") or "")
                     if len(cmd_s) >= 400 or "python -c" in cmd_s:
                         long_cmds += 1
+                elif any(k in lname for k in ("screenshot", "screen_capture", "capture_plugin_gui", "take_snapshot")):
+                    app_captures += 1
 
     # Fallback image count from read_file args if transcript didn't include GENERIC markers
     if image_reads == 0:
@@ -175,6 +183,16 @@ def audit_transcript(path_str: str) -> Tuple[str, bool]:
         findings.append(
             f"[LEAK] {long_cmds} long/inline shell commands (e.g. python -c). "
             "Fix: use vibe_run for noisy tests/builds and keep reusable logic in small patched scripts."
+        )
+    if app_captures >= 4:
+        findings.append(
+            f"[LEAK] {app_captures} separate app/browser screenshot or DOM snapshot calls. "
+            "Fix: batch lookdev frames into 1 contact sheet and use targeted DOM selectors instead of repeated full snapshots."
+        )
+    if oversized_app_dumps >= 2:
+        findings.append(
+            f"[LEAK] {oversized_app_dumps} oversized connected-app dumps (Chrome DOM/a11y, Blender frames, or Photoshop layers). "
+            "Fix: route CLI runs via vibe_run(mode='blender'|'photoshop'|'chrome') or filter saved dumps with vibe_ship(action='filter_payload')."
         )
 
     out_lines.append("## Detected Token Leaks & Fixes")

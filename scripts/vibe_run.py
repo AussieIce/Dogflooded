@@ -334,6 +334,19 @@ def detect_mode(cmd_str: str) -> str:
     if first in build_bins or any(p in s for p in build_phrases):
         return "build"
 
+    # Connected creative / browser apps (Blender, FFmpeg, Photoshop/PSD, Chrome/Playwright)
+    blender_bins = {"blender", "ffmpeg", "ffprobe"}
+    if first in blender_bins or " blender " in s or "blender.exe" in s or " ffmpeg " in s:
+        return "blender"
+
+    ps_bins = {"photoshop", "magick", "convert"}
+    if first in ps_bins or "photoshop" in s or ".psd" in s:
+        return "photoshop"
+
+    chrome_bins = {"chrome", "chromium", "playwright", "lighthouse"}
+    if first in chrome_bins or "chrome-devtools" in s or "puppeteer" in s or "lighthouse " in s:
+        return "chrome"
+
     return "generic"
 
 
@@ -1135,6 +1148,12 @@ def compress_output(
         out_lines, comp, sub_meta = compress_git(lines, cmd_str, exit_code, max_lines, budget_tokens)
     elif resolved_mode == "install":
         out_lines, comp, sub_meta = compress_install(lines, exit_code, max_lines, budget_tokens)
+    elif resolved_mode in ("blender", "photoshop", "chrome"):
+        import vibe_app_filter
+        filt_txt, app_meta = vibe_app_filter.filter_payload("\n".join(lines), app=resolved_mode)
+        out_lines, truncated = enforce_limits(filt_txt.splitlines(), max_lines, budget_tokens)
+        comp = True if (truncated or app_meta.get("savings_pct", 0.0) > 5.0) else False
+        sub_meta = app_meta
     else:
         out_lines, comp, sub_meta = compress_generic(lines, exit_code, max_lines, budget_tokens)
 

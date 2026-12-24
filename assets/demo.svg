@@ -55,7 +55,7 @@
     <text x="20" y="180" class="mono cmd">183|     item = catalog.get(key);  return (item[0], item[2] * scale)</text>
   </g>
   <g class="line l4">
-    <text x="20" y="204" class="mono green">[vibe: ~156 tok vs ~2,831 full slice (-94.5%) | ~3,559 whole file (-95.6%)]</text>
+    <text x="20" y="204" class="mono green">[vibe: ~135 tok vs ~2,831 full slice (-95.2%) | ~3,559 whole file (-96.2%)]</text>
   </g>
 
   <!-- Step 2: Session SHA-256 dedup -->
@@ -64,7 +64,7 @@
   </g>
   <g class="line l7">
     <text x="20" y="260" class="mono cyan">=== engine.py::process_catalog [L1-188 | sha256=ce68a6a9df01] ===</text>
-    <text x="20" y="278" class="mono purple">  [ALREADY IN SESSION CONTEXT: sha256=ce68a6a9df01 unchanged (~2,759 tok deduplicated)]</text>
+    <text x="20" y="278" class="mono purple">[ALREADY IN SESSION CONTEXT: ce68a6a9df01 (-2,772 tok); force_full=true]</text>
   </g>
 
   <!-- Step 3: Zero-target AST symbol edit -->

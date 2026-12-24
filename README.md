@@ -5,7 +5,7 @@
   <p><strong>Zero-dependency local MCP server for surgical AST slicing, live SHA-256 session dedup, and zero-target symbol edits.</strong></p>
   <p>Works with Claude Code · Claude Desktop · Cursor · OpenAI Codex · Antigravity</p>
   <p>
-    <a href="https://pypi.org/project/dogflooded/"><img src="https://img.shields.io/pypi/v/dogflooded?style=flat-square&color=0a84ff&label=PyPI" alt="PyPI" /></a>
+    <a href="https://pypi.org/project/dogflooded/"><img src="https://img.shields.io/badge/PyPI-v1.5.2-0a84ff?style=flat-square" alt="PyPI v1.5.2" /></a>
     <a href="https://github.com/AussieIce/Dogflooded/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/AussieIce/Dogflooded/test.yml?style=flat-square&label=tests" alt="Tests" /></a>
     <a href="https://github.com/AussieIce/Dogflooded/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-34c759?style=flat-square" alt="License: MIT" /></a>
     <a href="#requirements"><img src="https://img.shields.io/badge/python-3.10%2B%20stdlib%20only-1c1c1e?style=flat-square" alt="Python 3.10+" /></a>
@@ -19,7 +19,7 @@
     <a href="#tests">Tests</a>
   </p>
   <br />
-  <img src="https://raw.githubusercontent.com/AussieIce/Dogflooded/main/assets/demo.svg" width="800" alt="Dogflooded v1.5 Terminal Demo" />
+  <img src="https://raw.githubusercontent.com/AussieIce/Dogflooded/main/assets/demo.svg" width="800" alt="Dogflooded v1.5.2 Terminal Demo" />
 </div>
 
 <br />

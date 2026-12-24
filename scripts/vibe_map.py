@@ -656,175 +656,478 @@ def _parse_js_ts(text: str, lines: List[str], lang: str) -> Tuple[List[Dict[str,
     return symbols, imports, ""
 
 
+# ---------------------------------------------------------------------------
+# Shared C-family Comment & Raw-String Masker (Go + Rust)
+# ---------------------------------------------------------------------------
+
+def _mask_c_family_lines(lines: List[str], lang: str) -> List[str]:
+    """Return 1:1 masked lines with comments and string/raw-string interiors blanked.
+
+    Handles:
+      - `//` line comments and `/* ... */` block comments (nested for Rust)
+      - Go multi-line raw backtick strings `` `...` ``
+      - Rust raw strings `r#"..."#` / `r"..."` and lifetimes `'a` (not char literals)
+    """
+    out: List[str] = []
+    block_depth = 0
+    in_go_raw = False
+    rs_raw_hashes = -1  # >=0 when inside Rust raw string r###"..."###
+
+    for line in lines:
+        n = len(line)
+        buf: List[str] = []
+        i = 0
+        while i < n:
+            ch = line[i]
+            nxt = line[i + 1] if i + 1 < n else ""
+
+            if block_depth > 0:
+                if lang == "rust" and ch == "/" and nxt == "*":
+                    block_depth += 1
+                    buf.append("  ")
+                    i += 2
+                elif ch == "*" and nxt == "/":
+                    block_depth -= 1
+                    buf.append("  ")
+                    i += 2
+                else:
+                    buf.append(" ")
+                    i += 1
+                continue
+
+            if in_go_raw:
+                if ch == "`":
+                    in_go_raw = False
+                    buf.append("`")
+                else:
+                    buf.append(" ")
+                i += 1
+                continue
+
+            if rs_raw_hashes >= 0:
+                if ch == '"':
+                    hashes_ok = True
+                    for h in range(rs_raw_hashes):
+                        if i + 1 + h >= n or line[i + 1 + h] != "#":
+                            hashes_ok = False
+                            break
+                    if hashes_ok:
+                        buf.append('"' + ("#" * rs_raw_hashes))
+                        i += 1 + rs_raw_hashes
+                        rs_raw_hashes = -1
+                        continue
+                buf.append(" ")
+                i += 1
+                continue
+
+            # Line comment
+            if ch == "/" and nxt == "/":
+                buf.append(" " * (n - i))
+                break
+
+            # Block comment start
+            if ch == "/" and nxt == "*":
+                block_depth = 1
+                buf.append("  ")
+                i += 2
+                continue
+
+            # Go raw string start
+            if lang == "go" and ch == "`":
+                in_go_raw = True
+                buf.append("`")
+                i += 1
+                continue
+
+            # Rust raw string start: r"...", r#"..."#, br#"..."#
+            if lang == "rust" and ch == "r" and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] == "_")):
+                j = i + 1
+                while j < n and line[j] == "#":
+                    j += 1
+                if j < n and line[j] == '"':
+                    rs_raw_hashes = j - (i + 1)
+                    buf.append(" " * (j - i + 1))
+                    i = j + 1
+                    continue
+
+            # Double-quoted string literal (single line)
+            if ch == '"':
+                buf.append('"')
+                i += 1
+                while i < n:
+                    c2 = line[i]
+                    if c2 == "\\" and i + 1 < n:
+                        buf.append("  ")
+                        i += 2
+                        continue
+                    if c2 == '"':
+                        buf.append('"')
+                        i += 1
+                        break
+                    buf.append(" ")
+                    i += 1
+                continue
+
+            # Char literal `'x'` or `'\n'` (distinguish from Rust lifetimes `'a`, `'static`)
+            if ch == "'":
+                if i + 2 < n and line[i + 1] != "\\" and line[i + 2] == "'":
+                    buf.append("' '")
+                    i += 3
+                    continue
+                if i + 3 < n and line[i + 1] == "\\" and line[i + 3] == "'":
+                    buf.append("'  '")
+                    i += 4
+                    continue
+
+            buf.append(ch)
+            i += 1
+
+        out.append("".join(buf))
+    return out
+
+
+def _find_masked_brace_end(masked: List[str], start_idx: int, max_scan: int = 1500) -> int:
+    """Find 1-indexed closing line of a brace block using pre-masked lines."""
+    depth = 0
+    seen_open = False
+    limit = min(len(masked), start_idx + max_scan)
+    for i in range(start_idx, limit):
+        for ch in masked[i]:
+            if ch == "{":
+                depth += 1
+                seen_open = True
+            elif ch == "}":
+                depth -= 1
+                if seen_open and depth <= 0:
+                    return i + 1
+            elif ch == ";" and not seen_open and depth == 0:
+                return i + 1
+        if not seen_open and i > start_idx + 12:
+            return start_idx + 1
+    return min(len(masked), start_idx + 1)
+
+
+def _collect_header_text(masked: List[str], start_idx: int, max_lines: int = 12) -> Tuple[str, int]:
+    """Join multi-line declaration header until `{` or `;` is seen."""
+    parts: List[str] = []
+    limit = min(len(masked), start_idx + max_lines)
+    for j in range(start_idx, limit):
+        s = masked[j].strip()
+        if s:
+            parts.append(s)
+        if "{" in s or ";" in s:
+            return " ".join(parts), j
+    return " ".join(parts), start_idx
+
+
 # Rust
-_RS_FN_RE = re.compile(r"^(\s*)(pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:const\s+)?fn\s+([A-Za-z_]\w*)(?:<[^>]*>)?\s*(\([^)]*\))(?:\s*->\s*([^{;]+))?")
-_RS_TYPE_RE = re.compile(r"^(pub(?:\([^)]*\))?\s+)?(struct|enum|trait)\s+([A-Za-z_]\w*)")
-_RS_IMPL_RE = re.compile(r"^impl(?:<[^>]*>)?\s+(?:([A-Za-z_][\w:<>]*)\s+for\s+)?([A-Za-z_][\w:]*)")
-_RS_MOD_RE = re.compile(r"^(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*;")
-_RS_USE_RE = re.compile(r"^\s*(?:pub\s+)?use\s+((?:crate|super|self)::[\w:]+)")
+_RS_FN_START_RE = re.compile(
+    r"^(\s*)(pub(?:\([^)]*\))?\s+)?(?:default\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+(?:\"[^\"]*\"\s+)?)?fn\s+([A-Za-z_]\w*)"
+)
+_RS_FN_HEADER_RE = re.compile(
+    r"fn\s+([A-Za-z_]\w*)(?:<[^({]*>)?\s*(\([^)]*\))(?:\s*->\s*([^{;]+?))?(?:\s+where\b|\s*[{;]|$)"
+)
+_RS_TYPE_RE = re.compile(
+    r"^(pub(?:\([^)]*\))?\s+)?(struct|enum|trait|type)\s+([A-Za-z_]\w*)"
+)
+_RS_IMPL_RE = re.compile(
+    r"^(?:unsafe\s+)?impl(?:<[^>]*>)?\s+(?:([A-Za-z_][\w:<>]*)\s+for\s+)?([A-Za-z_][\w:]*)"
+)
+_RS_MACRO_RE = re.compile(r"^macro_rules!\s+([A-Za-z_]\w*)")
+_RS_MOD_RE = re.compile(r"^(?:pub(?:\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*([;{])")
+_RS_USE_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?use\s+((?:crate|super|self|[A-Za-z_]\w*)::[\w:*{} ,]+)")
+
+
+def _rs_attr_start(masked: List[str], decl_idx: int, floor_idx: int = 0) -> int:
+    """Walk upward from decl_idx to include contiguous outer `#[...]` attributes."""
+    s = decl_idx
+    j = decl_idx - 1
+    while j >= floor_idx:
+        st = masked[j].strip()
+        if not st:
+            break
+        if st.startswith("#[") or (st.endswith("]") and j > floor_idx and "#[" in masked[j - 1]):
+            s = j
+            j -= 1
+            continue
+        break
+    return s
 
 
 def _parse_rust(lines: List[str]) -> Tuple[List[Dict[str, Any]], List[str], str]:
+    masked = _mask_c_family_lines(lines, "rust")
     symbols: List[Dict[str, Any]] = []
     imports: List[str] = []
     i = 0
     n = len(lines)
     while i < n:
-        line = lines[i]
-        mm = _RS_MOD_RE.match(line)
+        mline = masked[i]
+        mstripped = mline.strip()
+        if not mstripped or mstripped.startswith("#["):
+            i += 1
+            continue
+
+        mm = _RS_MOD_RE.match(mline)
         if mm:
-            imports.append("mod::" + mm.group(1))
+            mod_name, delim = mm.group(1), mm.group(2)
+            if delim == ";":
+                imports.append("mod::" + mod_name)
+                i += 1
+                continue
+            attr_s = _rs_attr_start(masked, i)
+            end = _find_masked_brace_end(masked, i)
+            symbols.append({
+                "kind": "mod",
+                "name": mod_name,
+                "qualname": mod_name,
+                "signature": "",
+                "start": attr_s + 1,
+                "end": end,
+                "exported": mstripped.startswith("pub"),
+                "children": [],
+            })
+            i = max(i + 1, end)
+            continue
+
+        mu = _RS_USE_RE.match(lines[i])
+        if mu and mstripped.startswith(("use ", "pub ")):
+            imports.append(mu.group(1).strip().rstrip(";"))
             i += 1
             continue
-        mu = _RS_USE_RE.match(line)
-        if mu:
-            imports.append(mu.group(1))
-            i += 1
+
+        mmac = _RS_MACRO_RE.match(mline)
+        if mmac:
+            attr_s = _rs_attr_start(masked, i)
+            end = _find_masked_brace_end(masked, i)
+            symbols.append({
+                "kind": "macro",
+                "name": mmac.group(1),
+                "qualname": mmac.group(1),
+                "signature": "!",
+                "start": attr_s + 1,
+                "end": end,
+                "exported": True,
+                "children": [],
+            })
+            i = max(i + 1, end)
             continue
-        mt = _RS_TYPE_RE.match(line)
+
+        mt = _RS_TYPE_RE.match(mline)
         if mt:
-            end = find_brace_block_end(lines, i)
+            attr_s = _rs_attr_start(masked, i)
+            end = _find_masked_brace_end(masked, i)
             symbols.append({
                 "kind": mt.group(2),
                 "name": mt.group(3),
                 "qualname": mt.group(3),
                 "signature": "",
-                "start": i + 1,
+                "start": attr_s + 1,
                 "end": end,
                 "exported": bool(mt.group(1)),
                 "children": [],
             })
             i = max(i + 1, end)
             continue
-        mi = _RS_IMPL_RE.match(line)
+
+        mi = _RS_IMPL_RE.match(mline)
         if mi:
-            trait_name = mi.group(1)
-            target = mi.group(2)
-            end = find_brace_block_end(lines, i)
+            attr_s = _rs_attr_start(masked, i)
+            hdr_text, _ = _collect_header_text(masked, i, max_lines=6)
+            mi_full = _RS_IMPL_RE.match(hdr_text) or mi
+            trait_name = mi_full.group(1)
+            target = mi_full.group(2).split("::")[-1]
+            end = _find_masked_brace_end(masked, i)
             methods: List[Dict[str, Any]] = []
-            for j in range(i + 1, min(end, n)):
-                mf = _RS_FN_RE.match(lines[j])
+            j = i + 1
+            while j < min(end, n):
+                mf = _RS_FN_START_RE.match(masked[j])
                 if mf and mf.group(1):
-                    mend = find_brace_block_end(lines, j)
-                    args = _truncate(mf.group(4), 34)
-                    ret = _truncate(mf.group(5).strip(), 18) if mf.group(5) else ""
+                    m_attr_s = _rs_attr_start(masked, j, floor_idx=i + 1)
+                    m_hdr, _ = _collect_header_text(masked, j, max_lines=10)
+                    mend = _find_masked_brace_end(masked, j)
+                    mh = _RS_FN_HEADER_RE.search(m_hdr)
+                    args = _truncate(mh.group(2), 34) if mh else "()"
+                    ret = _truncate(mh.group(3).strip(), 18) if (mh and mh.group(3)) else ""
                     methods.append({
                         "kind": "method",
                         "name": mf.group(3),
                         "qualname": "{}.{}".format(target, mf.group(3)),
                         "signature": args + ("->" + ret if ret else ""),
-                        "start": j + 1,
+                        "start": m_attr_s + 1,
                         "end": mend,
                         "exported": bool(mf.group(2)),
                         "children": [],
                     })
+                    j = max(j + 1, mend)
+                    continue
+                j += 1
             symbols.append({
                 "kind": "impl",
                 "name": target,
                 "qualname": target,
                 "signature": "({})".format(trait_name) if trait_name else "",
-                "start": i + 1,
+                "start": attr_s + 1,
                 "end": end,
                 "exported": True,
                 "children": methods,
             })
             i = max(i + 1, end)
             continue
-        mf = _RS_FN_RE.match(line)
+
+        mf = _RS_FN_START_RE.match(mline)
         if mf and not mf.group(1):
-            end = find_brace_block_end(lines, i)
-            args = _truncate(mf.group(4), 40)
-            ret = _truncate(mf.group(5).strip(), 18) if mf.group(5) else ""
+            attr_s = _rs_attr_start(masked, i)
+            hdr_text, _ = _collect_header_text(masked, i, max_lines=10)
+            end = _find_masked_brace_end(masked, i)
+            mh = _RS_FN_HEADER_RE.search(hdr_text)
+            args = _truncate(mh.group(2), 40) if mh else "()"
+            ret = _truncate(mh.group(3).strip(), 18) if (mh and mh.group(3)) else ""
             symbols.append({
                 "kind": "fn",
                 "name": mf.group(3),
                 "qualname": mf.group(3),
                 "signature": args + ("->" + ret if ret else ""),
-                "start": i + 1,
+                "start": attr_s + 1,
                 "end": end,
                 "exported": bool(mf.group(2)),
                 "children": [],
             })
             i = max(i + 1, end)
             continue
+
         i += 1
     return symbols, imports, ""
 
 
 # Go
-_GO_FUNC_RE = re.compile(r"^func\s+(?:\(([^)]+)\)\s+)?([A-Za-z_]\w*)\s*(\([^)]*\))(?:\s*([^{]+))?")
-_GO_TYPE_RE = re.compile(r"^type\s+([A-Za-z_]\w*)\s+(struct|interface)\b")
+_GO_FUNC_START_RE = re.compile(
+    r"^func\s+(?:\(([^)]+)\)\s+)?([A-Za-z_]\w*)(?:\[[^\]]*\])?\s*\("
+)
+_GO_FUNC_HEADER_RE = re.compile(
+    r"^func\s+(?:\(([^)]+)\)\s+)?([A-Za-z_]\w*)(?:\[[^\]]*\])?\s*(\([^)]*\))(?:\s*([^{]+))?"
+)
+_GO_TYPE_BLOCK_RE = re.compile(r"^type\s*\(")
+_GO_TYPE_RE = re.compile(
+    r"^\s*(?:type\s+)?([A-Za-z_]\w*)(?:\[[^\]]*\])?\s+(?:=\s*)?(struct|interface|[A-Za-z_\[\]*][\w.\[\]*() ]*)"
+)
 _GO_IMP_RE = re.compile(r'^\s*(?:[A-Za-z_.]\w*\s+)?"([^"]+)"')
+_GO_SINGLE_IMP_RE = re.compile(r'^import\s+(?:[A-Za-z_.]\w*\s+)?"([^"]+)"')
 
 
 def _parse_go(lines: List[str]) -> Tuple[List[Dict[str, Any]], List[str], str]:
+    masked = _mask_c_family_lines(lines, "go")
     symbols: List[Dict[str, Any]] = []
     imports: List[str] = []
     in_import = False
+    in_type_group = False
     i = 0
     n = len(lines)
     while i < n:
-        line = lines[i]
-        stripped = line.strip()
-        if stripped.startswith("import ("):
+        mline = masked[i]
+        mstripped = mline.strip()
+        if not mstripped:
+            i += 1
+            continue
+
+        if mstripped.startswith("import ("):
             in_import = True
             i += 1
             continue
         if in_import:
-            if stripped.startswith(")"):
+            if mstripped.startswith(")"):
                 in_import = False
             else:
-                mi = _GO_IMP_RE.match(line)
+                mi = _GO_IMP_RE.match(lines[i])
                 if mi:
                     imports.append(mi.group(1))
             i += 1
             continue
-        if stripped.startswith('import "'):
-            mi = re.search(r'"([^"]+)"', stripped)
-            if mi:
-                imports.append(mi.group(1))
+
+        msimp = _GO_SINGLE_IMP_RE.match(lines[i].strip())
+        if msimp and mstripped.startswith("import "):
+            imports.append(msimp.group(1))
             i += 1
             continue
-        mt = _GO_TYPE_RE.match(line)
-        if mt:
-            end = find_brace_block_end(lines, i)
-            symbols.append({
-                "kind": mt.group(2),
-                "name": mt.group(1),
-                "qualname": mt.group(1),
-                "signature": "",
-                "start": i + 1,
-                "end": end,
-                "exported": mt.group(1)[0].isupper(),
-                "children": [],
-            })
-            i = max(i + 1, end)
+
+        if _GO_TYPE_BLOCK_RE.match(mstripped):
+            in_type_group = True
+            i += 1
             continue
-        mf = _GO_FUNC_RE.match(line)
-        if mf:
-            recv = mf.group(1)
-            name = mf.group(2)
-            args = _truncate(mf.group(3), 38)
-            ret = _truncate(mf.group(4).strip(), 18) if mf.group(4) else ""
-            end = find_brace_block_end(lines, i)
-            qual = name
-            kind = "fn"
-            if recv:
-                recv_type = recv.strip().split()[-1].lstrip("*")
-                qual = "{}.{}".format(recv_type, name)
-                kind = "method"
-            symbols.append({
-                "kind": kind,
-                "name": name,
-                "qualname": qual,
-                "signature": args + ("->" + ret if ret else ""),
-                "start": i + 1,
-                "end": end,
-                "exported": name[0].isupper(),
-                "children": [],
-            })
-            i = max(i + 1, end)
+        if in_type_group:
+            if mstripped.startswith(")"):
+                in_type_group = False
+                i += 1
+                continue
+            mt = _GO_TYPE_RE.match(mline)
+            if mt:
+                tname = mt.group(1)
+                tkind = mt.group(2).strip()
+                is_block = tkind in ("struct", "interface") and "{" in mline
+                end = _find_masked_brace_end(masked, i) if is_block else i + 1
+                symbols.append({
+                    "kind": tkind if tkind in ("struct", "interface") else "type",
+                    "name": tname,
+                    "qualname": tname,
+                    "signature": "" if tkind in ("struct", "interface") else _truncate(tkind, 32),
+                    "start": i + 1,
+                    "end": end,
+                    "exported": tname[0].isupper(),
+                    "children": [],
+                })
+                i = max(i + 1, end)
+                continue
+            i += 1
             continue
+
+        if mline.startswith("type "):
+            mt = _GO_TYPE_RE.match(mline)
+            if mt:
+                tname = mt.group(1)
+                tkind = mt.group(2).strip()
+                is_block = tkind in ("struct", "interface") and "{" in mline
+                end = _find_masked_brace_end(masked, i) if is_block else i + 1
+                symbols.append({
+                    "kind": tkind if tkind in ("struct", "interface") else "type",
+                    "name": tname,
+                    "qualname": tname,
+                    "signature": "" if tkind in ("struct", "interface") else _truncate(tkind, 32),
+                    "start": i + 1,
+                    "end": end,
+                    "exported": tname[0].isupper(),
+                    "children": [],
+                })
+                i = max(i + 1, end)
+                continue
+
+        if _GO_FUNC_START_RE.match(mline):
+            hdr_text, _ = _collect_header_text(masked, i, max_lines=10)
+            mf = _GO_FUNC_HEADER_RE.match(hdr_text)
+            if mf:
+                recv = mf.group(1)
+                name = mf.group(2)
+                args = _truncate(mf.group(3), 38)
+                ret = _truncate(mf.group(4).strip(), 18) if mf.group(4) else ""
+                end = _find_masked_brace_end(masked, i)
+                qual = name
+                kind = "fn"
+                if recv:
+                    recv_type = recv.strip().split()[-1].lstrip("*")
+                    # Strip Go generic type params from receiver e.g. Store[T] -> Store
+                    recv_type = recv_type.split("[", 1)[0]
+                    qual = "{}.{}".format(recv_type, name)
+                    kind = "method"
+                symbols.append({
+                    "kind": kind,
+                    "name": name,
+                    "qualname": qual,
+                    "signature": args + ("->" + ret if ret else ""),
+                    "start": i + 1,
+                    "end": end,
+                    "exported": name[0].isupper(),
+                    "children": [],
+                })
+                i = max(i + 1, end)
+                continue
         i += 1
     return symbols, imports, ""
 

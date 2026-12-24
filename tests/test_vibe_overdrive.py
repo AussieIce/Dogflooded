@@ -680,6 +680,101 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("slice", buf.getvalue())
 
+    def test_go_and_rust_multiline_generics_comments_and_symbol_patching(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pyproject.toml").write_text("[project]\n", encoding="utf-8")
+
+            # Go: aliased import, raw string containing fake func, generic receiver, multi-line sig, grouped type
+            go_file = root / "store.go"
+            go_file.write_text(
+                'package store\n'
+                'import f "fmt"\n'
+                'const doc = `\n'
+                'func FakeInRawString() {}\n'
+                '`\n'
+                'type (\n'
+                '    ID string\n'
+                '    Store[T any] struct {\n'
+                '        items map[ID]T\n'
+                '    }\n'
+                ')\n'
+                'func (s *Store[T]) Get(\n'
+                '    id ID,\n'
+                ') (T, bool) {\n'
+                '    v, ok := s.items[id]\n'
+                '    return v, ok\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            go_rec = vibe_map.parse_file_symbols(go_file, root)
+            self.assertIsNotNone(go_rec)
+            assert go_rec is not None
+            go_names = {s["qualname"] for s in go_rec["symbols"]}
+            self.assertIn("fmt", go_rec["imports"])
+            self.assertIn("ID", go_names)
+            self.assertIn("Store", go_names)
+            self.assertIn("Store.Get", go_names)
+            self.assertNotIn("FakeInRawString", go_names)
+
+            # Rust: nested block comment, raw string, #[derive], impl with multi-line method + nested inner fn
+            rs_file = root / "engine.rs"
+            rs_file.write_text(
+                '/* outer /* nested\n'
+                'pub fn fake_in_comment() {}\n'
+                '*/ still comment */\n'
+                'const RAW: &str = r#"\n'
+                'pub fn fake_in_raw() {}\n'
+                '"#;\n'
+                '#[derive(Debug, Clone)]\n'
+                'pub struct Engine {\n'
+                '    pub count: usize,\n'
+                '}\n'
+                'impl Engine {\n'
+                '    #[inline]\n'
+                '    pub async fn run(\n'
+                '        &self,\n'
+                '        limit: usize,\n'
+                '    ) -> usize {\n'
+                '        fn inner_helper(x: usize) -> usize { x + 1 }\n'
+                '        inner_helper(self.count + limit)\n'
+                '    }\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            rs_rec = vibe_map.parse_file_symbols(rs_file, root)
+            self.assertIsNotNone(rs_rec)
+            assert rs_rec is not None
+            rs_all = set()
+            engine_sym = None
+            run_sym = None
+            for s in rs_rec["symbols"]:
+                rs_all.add(s["qualname"])
+                if s["qualname"] == "Engine" and s["kind"] == "struct":
+                    engine_sym = s
+                for ch in s.get("children", []):
+                    rs_all.add(ch["qualname"])
+                    if ch["qualname"] == "Engine.run":
+                        run_sym = ch
+            self.assertIn("Engine", rs_all)
+            self.assertIn("Engine.run", rs_all)
+            self.assertNotIn("fake_in_comment", rs_all)
+            self.assertNotIn("fake_in_raw", rs_all)
+            self.assertNotIn("Engine.inner_helper", rs_all)
+            # Attributes must be included in start line
+            self.assertIsNotNone(engine_sym)
+            self.assertEqual(engine_sym["start"], 7)  # #[derive(Debug, Clone)]
+            self.assertIsNotNone(run_sym)
+            self.assertEqual(run_sym["start"], 12)  # #[inline]
+
+            # Zero-target AST symbol patching works on Go methods too
+            plan, errs = vibe_apply._validate_and_plan(
+                root,
+                [{"file": "store.go", "symbol": "Store.Get", "replace": "func (s *Store[T]) Get(id ID) (T, bool) {\n    return s.items[id], true\n}"}],
+            )
+            self.assertEqual(errs, [])
+            self.assertIn("return s.items[id], true", plan[0]["final"])
+
     def test_vibe_run_argv_list_prevents_shell_injection(self) -> None:
         rc, out, _ = vibe_run.run_command_capture(
             [sys.executable, "-c", "import sys; print(sys.argv[1])", "safe & echo INJECTED"],

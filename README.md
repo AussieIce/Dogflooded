@@ -19,7 +19,7 @@
     <a href="#tests">Tests</a>
   </p>
   <br />
-  <img src="assets/demo.svg" width="800" alt="Dogflooded v1.3.0 Terminal Demo" />
+  <img src="assets/demo.svg" width="800" alt="Dogflooded v1.4.0 Terminal Demo" />
 </div>
 
 <br />
@@ -36,7 +36,7 @@ Most coding agents burn tokens in three predictable places: reading giant data t
 - **Fold data, keep logic (`-94.5%`)** — `vibe_slice(..., skeleton=true)` collapses `>=10`-line arrays, dicts, and string literals to head + tail while preserving 100% of signatures and control flow.
 - **Never re-send unchanged code (`-97.5%`)** — Live SHA-256 session deduplication returns a 1-line receipt on repeat reads and auto-invalidates the instant a single byte changes on disk.
 - **Stop echoing old code in edits (`-49.7%` output tokens)** — Patch by AST `symbol` or `start_line..end_line`, guarded by the `expect_sha256` hash stamped in every slice header.
-- **Zero dependencies** — Pure Python 3.10+ standard library (optional Node.js 18+ for native TypeScript/JavaScript AST). No Docker, no vector DB, no API keys.
+- **Zero dependencies** — Pure Python 3.10+ standard library for Python, Go, and Rust (optional Node.js 18+ for native TypeScript/JavaScript AST). No Docker, no vector DB, no API keys.
 
 ---
 
@@ -91,13 +91,13 @@ python scripts/vibe.py split experiment . --provider claude
 | :--- | ---: | ---: | ---: | ---: |
 | Reading both files in full | 2 | 23,404 | baseline | — |
 | Careful agent (`grep` + 3 manual partial reads, 205 lines) | 4 | 1,946 | -91.7% | baseline |
-| **Dogflooded `v1.3`** (`search_queries` + `slice --raw-unredacted`) | **2** | **1,440** | **-93.8%** | **-26.0% & 2× fewer round-trips** |
-| **Dogflooded `v1.3`** (`search_queries` + `slice --skeleton --minify`) | **2** | **1,361** | **-94.2%** | **-30.1% & 2× fewer round-trips** |
-| **Dogflooded `v1.3`** repeat slice in same session (SHA-256 dedup) | **1** | **138** | **-99.4%** | **-92.9%** (unchanged bytes) |
+| **Dogflooded `v1.4`** (`search_queries` + `slice --raw-unredacted`) | **2** | **1,440** | **-93.8%** | **-26.0% & 2× fewer round-trips** |
+| **Dogflooded `v1.4`** (`search_queries` + `slice --skeleton --minify`) | **2** | **1,361** | **-94.2%** | **-30.1% & 2× fewer round-trips** |
+| **Dogflooded `v1.4`** repeat slice in same session (SHA-256 dedup) | **1** | **138** | **-99.4%** | **-92.9%** (unchanged bytes) |
 
-### v1.3.0 Compression Results (180-Entry Data + Logic Module)
+### v1.4.0 Compression Results (180-Entry Data + Logic Module)
 
-| Operation | Baseline | **`v1.3.0`** | Measured Reduction |
+| Operation | Baseline | **`v1.4.0`** | Measured Reduction |
 | :--- | ---: | ---: | :--- |
 | Whole file read | 3,559 tok | — | baseline |
 | Single symbol slice (logic scan) | 2,831 tok (full slice) | **156 tok** (`skeleton+minify`) | **-94.5%** vs full slice (**-95.6%** vs file) |
@@ -112,7 +112,7 @@ python benchmarks/run_bench.py /path/to/repo   # Measure Dogflooded on your own 
 ```
 
 <details>
-<summary><strong>View live v1.3.0 terminal output</strong></summary>
+<summary><strong>View live v1.4.0 terminal output</strong></summary>
 
 ```console
 $ python scripts/vibe.py slice vibe_mcp_server.py::_resolve_scripts_dir --raw-unredacted --no-telemetry
@@ -180,7 +180,7 @@ $ python scripts/vibe.py slice vibe_mcp_server.py::_resolve_scripts_dir --raw-un
 
 ## Tests
 
-29 automated unit tests on Ubuntu and Windows CI:
+30 automated unit tests on Ubuntu and Windows CI:
 
 ```bash
 python -m unittest discover -s tests -v

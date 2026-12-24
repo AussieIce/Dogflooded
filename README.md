@@ -1,13 +1,13 @@
 <div align="center">
   <br />
-  <img src="assets/logo.gif" width="128" height="128" alt="Dogflooded animated 8-bit pixel-art logo" />
+  <img src="https://raw.githubusercontent.com/AussieIce/Dogflooded/main/assets/logo.gif" width="128" height="128" alt="Dogflooded animated 8-bit pixel-art logo" />
   <h1>Dogflooded</h1>
   <p><strong>Zero-dependency local MCP server for surgical AST slicing, live SHA-256 session dedup, and zero-target symbol edits.</strong></p>
   <p>Works with Claude Code · Claude Desktop · Cursor · OpenAI Codex · Antigravity</p>
   <p>
     <a href="https://pypi.org/project/dogflooded/"><img src="https://img.shields.io/pypi/v/dogflooded?style=flat-square&color=0a84ff" alt="PyPI" /></a>
     <a href="https://github.com/AussieIce/Dogflooded/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/AussieIce/Dogflooded/test.yml?style=flat-square&label=tests" alt="Tests" /></a>
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-34c759?style=flat-square" alt="License: MIT" /></a>
+    <a href="https://github.com/AussieIce/Dogflooded/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-34c759?style=flat-square" alt="License: MIT" /></a>
     <a href="#requirements"><img src="https://img.shields.io/badge/python-3.10%2B%20stdlib%20only-1c1c1e?style=flat-square" alt="Python 3.10+" /></a>
     <a href="#quickstart"><img src="https://img.shields.io/badge/MCP-JSON--RPC%202.0-5e5ce6?style=flat-square" alt="MCP Compatible" /></a>
   </p>
@@ -19,13 +19,13 @@
     <a href="#tests">Tests</a>
   </p>
   <br />
-  <img src="assets/demo.svg" width="800" alt="Dogflooded v1.4.0 Terminal Demo" />
+  <img src="https://raw.githubusercontent.com/AussieIce/Dogflooded/main/assets/demo.svg" width="800" alt="Dogflooded v1.4 Terminal Demo" />
 </div>
 
 <br />
 
 > [!IMPORTANT]
-> **Free & Open Source — Permanently.** If AI helped build it, it stays free. Dogflooded is and will always remain free and open source under the [MIT License](LICENSE). It will never be put behind a paywall, requires no account or subscription, and will never be locked behind a company or third-party platform.
+> **Free & Open Source — Permanently.** If AI helped build it, it stays free. Dogflooded is and will always remain free and open source under the [MIT License](https://github.com/AussieIce/Dogflooded/blob/main/LICENSE). It will never be put behind a paywall, requires no account or subscription, and will never be locked behind a company or third-party platform.
 
 ---
 
@@ -67,7 +67,7 @@ dogflooded-cli --help
 
 <br />
 
-See [`resources/external-clients.md`](resources/external-clients.md) for copy-paste JSON/TOML configs **plus the short `CLAUDE.md` / `AGENTS.md` / `.cursorrules` routing rule** so your agent automatically chooses `vibe_slice` on `>250`-line files instead of ignoring lazy MCP tools.
+See [`resources/external-clients.md`](https://github.com/AussieIce/Dogflooded/blob/main/resources/external-clients.md) for copy-paste JSON/TOML configs **plus the short `CLAUDE.md` / `AGENTS.md` / `.cursorrules` routing rule** so your agent automatically chooses `vibe_slice` on `>250`-line files instead of ignoring lazy MCP tools.
 
 **CLI quick commands:**
 ```bash

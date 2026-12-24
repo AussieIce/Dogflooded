@@ -1,6 +1,6 @@
 <div align="center">
   <br />
-  <img src="assets/logo.gif" width="120" height="120" alt="Dogflooded animated 8-bit pixel-art logo" />
+  <img src="assets/logo.gif" width="128" height="128" alt="Dogflooded animated 8-bit pixel-art logo" />
   <h1>Dogflooded</h1>
   <p><strong>Zero-dependency local MCP server for surgical AST slicing, live SHA-256 session dedup, and zero-target symbol edits.</strong></p>
   <p>Works with Claude Code · Claude Desktop · Cursor · OpenAI Codex · Antigravity</p>

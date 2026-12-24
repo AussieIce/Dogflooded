@@ -854,6 +854,45 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             self.assertNotEqual(p2.returncode, 0)
             self.assertNotIn("TOP_SECRET", p2.stdout)
 
+    def test_session_audit_detects_real_token_leaks(self) -> None:
+        import vibe_session_audit
+
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td) / "transcript.jsonl"
+            records = []
+            # 5 separate image reads
+            for i in range(5):
+                records.append({"type": "GENERIC", "content": "Showing binary file of type image/png"})
+            # 3 large write_file rewrites
+            big_code = "\n".join(f"x_{i} = {i}" for i in range(60))
+            for i in range(3):
+                records.append({
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [{"name": "write_file", "args": {"Path": f"render_{i}.py", "Content": big_code}}],
+                })
+            # 3 large edit_file target echoes
+            big_target = "line\n" * 120
+            for i in range(3):
+                records.append({
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [{"name": "edit_file", "args": {"Path": "app.py", "Target": big_target, "Replacement": "ok"}}],
+                })
+            # 4 inline python -c shell commands
+            for i in range(4):
+                records.append({
+                    "type": "PLANNER_RESPONSE",
+                    "tool_calls": [{"name": "run_command", "args": {"CommandLine": "python -c 'print(1)'"}}],
+                })
+            tp.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+
+            report, is_err = vibe_session_audit.audit_transcript(str(tp))
+            self.assertFalse(is_err)
+            self.assertIn("5 separate image reads", report)
+            self.assertIn("contact sheet", report)
+            self.assertIn("3 large full-file write_file calls", report)
+            self.assertIn("3 large edit_file calls", report)
+            self.assertIn("4 long/inline shell commands", report)
+
 
 if __name__ == "__main__":
     unittest.main()

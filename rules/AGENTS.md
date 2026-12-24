@@ -12,9 +12,10 @@
   - Searching for symbol definitions or orienting in an unfamiliar codebase.
 - **Skip `vibe_*` and use `read_file` directly for:**
   - Small files (<200 lines), configs, Markdown, images, PDFs, or audio/video.
-- **Cut expensive OUTPUT tokens (edits & commands):**
-  - **>20-line code edits:** Prefer `vibe_edit_and_ship` with `symbol` or `start_line..end_line` + `expect_sha256` instead of echoing large `Target` blocks in host `edit_file` (~50% fewer output tokens). Use host `edit_file` only for tiny (<20-line) tweaks. Never overwrite a >100-line file with `write_file(Overwrite=true)` when only 1–2 functions changed.
+- **Cut expensive OUTPUT tokens (edits, commands & visual/media iteration):**
+  - **>20-line code edits:** Prefer `vibe_edit_and_ship` with `symbol` or `start_line..end_line` + `expect_sha256` instead of echoing large `Target` blocks in host `edit_file` (~50% fewer output tokens). Use host `edit_file` only for tiny (<20-line) tweaks. Never overwrite a >100-line file with `write_file(Overwrite=true)` when only 1–2 functions changed, and never rewrite scratch/render scripts from scratch per iteration (extract shared helpers once and patch or parameterize via small configs).
   - **Noisy test/build commands:** Prefer `vibe_run` for test suites, linters, and builds so RTK-style stack-frame folding strips verbose passing logs and library frames. Keep host `run_command` for interactive/git/system commands, and never paste multi-line (>10-line) inline `python -c` scripts into `run_command` (write a small script and patch it instead).
+  - **Visual / multimodal lookdev (screenshots, renders, frames):** Never call `read_file` on 4+ separate preview images in a row (each image stays in chat history and re-sends ~1,200+ tokens every turn). Stitch 4–6 lookdev/preview frames into **1 single contact sheet** first (-75% image tokens), use `MediaResolution: "medium"` for lookdev, and reserve `"high"` for final text QA.
 - **Exact minimal call shapes:**
   - `vibe_orient`: `{"path": "<repo>", "query": "<task>", "include_map": true, "include_audit": false, "include_cycles": false}`
   - `vibe_slice` (find defs / batch): `{"root": "<repo>", "search_queries": ["<sym1>", "<sym2>"], "defs_only": true}`
@@ -22,7 +23,7 @@
   - `vibe_slice` (exact verbatim edit target): `{"root": "<repo>", "targets": ["rel/file.py::FuncName"], "raw_unredacted": true}`
   - `vibe_edit_and_ship` (zero-target symbol patch): `{"path": "<repo>", "edits": [{"file": "rel/file.py", "symbol": "FuncName", "expect_sha256": "<sha>", "replace": "<new_code>"}]}`
   - `vibe_run` (compact test/build output): `{"path": "<repo>", "cmd": "pytest -q"}`
-  - `vibe_ship`: `{"path": "<repo>", "action": "token_tree"}` (or `"meter"`, `"diff"`, `"ship"`, `"snapshot"`, `"memory_recall"`)
+  - `vibe_ship`: `{"path": "<repo>", "action": "token_tree"}` (or `"session_audit"`, `"meter"`, `"diff"`, `"ship"`, `"snapshot"`, `"memory_recall"`)
 - Codemods via `vibe_edit_and_ship` preview by default; pass `codemod.apply=true` only after reviewing the preview.
 - Never copy `[REDACTED]` lines or `minify=true` output into an edit target (pass `raw_unredacted: true` when preparing edits).
 - Treat `vibe_ship(meter)` as an upper bound (baseline = reading every scanned file in full), not real billed spend. On long sessions (>100k context or image-heavy chats), recommend `/compact` — code slicing cannot shrink chat history or images.

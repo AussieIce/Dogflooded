@@ -19,7 +19,7 @@
     <a href="#tests">Tests</a>
   </p>
   <br />
-  <img src="https://raw.githubusercontent.com/AussieIce/Dogflooded/main/assets/demo.svg" width="800" alt="Dogflooded v1.4 Terminal Demo" />
+  <img src="https://raw.githubusercontent.com/AussieIce/Dogflooded/main/assets/demo.svg" width="800" alt="Dogflooded v1.5 Terminal Demo" />
 </div>
 
 <br />
@@ -36,6 +36,7 @@ Most coding agents burn tokens in three predictable places: reading giant data t
 - **Fold data, keep logic (`-94.5%`)** — `vibe_slice(..., skeleton=true)` collapses `>=10`-line arrays, dicts, and string literals to head + tail while preserving 100% of signatures and control flow.
 - **Never re-send unchanged code (`-97.5%`)** — Live SHA-256 session deduplication returns a 1-line receipt on repeat reads and auto-invalidates the instant a single byte changes on disk.
 - **Stop echoing old code in edits (`-49.7%` output tokens)** — Patch by AST `symbol` or `start_line..end_line`, guarded by the `expect_sha256` hash stamped in every slice header.
+- **Audit real session token leaks (`v1.5`)** — `vibe_ship(action="session_audit")` scans Antigravity, Claude Code, or Codex JSONL transcripts to pinpoint multimodal image spam, full-file rewrite churn, `Target` echo waste, and inline shell bloat.
 - **Zero dependencies** — Pure Python 3.10+ standard library for Python, Go, and Rust (optional Node.js 18+ for native TypeScript/JavaScript AST). No Docker, no vector DB, no API keys.
 
 ---
@@ -91,13 +92,13 @@ python scripts/vibe.py split experiment . --provider claude
 | :--- | ---: | ---: | ---: | ---: |
 | Reading both files in full | 2 | 23,404 | baseline | — |
 | Careful agent (`grep` + 3 manual partial reads, 205 lines) | 4 | 1,946 | -91.7% | baseline |
-| **Dogflooded `v1.4`** (`search_queries` + `slice --raw-unredacted`) | **2** | **1,440** | **-93.8%** | **-26.0% & 2× fewer round-trips** |
-| **Dogflooded `v1.4`** (`search_queries` + `slice --skeleton --minify`) | **2** | **1,361** | **-94.2%** | **-30.1% & 2× fewer round-trips** |
-| **Dogflooded `v1.4`** repeat slice in same session (SHA-256 dedup) | **1** | **138** | **-99.4%** | **-92.9%** (unchanged bytes) |
+| **Dogflooded `v1.5`** (`search_queries` + `slice --raw-unredacted`) | **2** | **1,440** | **-93.8%** | **-26.0% & 2× fewer round-trips** |
+| **Dogflooded `v1.5`** (`search_queries` + `slice --skeleton --minify`) | **2** | **1,361** | **-94.2%** | **-30.1% & 2× fewer round-trips** |
+| **Dogflooded `v1.5`** repeat slice in same session (SHA-256 dedup) | **1** | **138** | **-99.4%** | **-92.9%** (unchanged bytes) |
 
 ### Compression Results (180-Entry Data + Logic Module)
 
-| Operation | Baseline | **Dogflooded `v1.4`** | Measured Reduction |
+| Operation | Baseline | **Dogflooded `v1.5`** | Measured Reduction |
 | :--- | ---: | ---: | :--- |
 | Whole file read | 3,559 tok | — | baseline |
 | Single symbol slice (logic scan) | 2,831 tok (full slice) | **156 tok** (`skeleton+minify`) | **-94.5%** vs full slice (**-95.6%** vs file) |
@@ -156,7 +157,7 @@ $ python scripts/vibe.py slice vibe_mcp_server.py::_resolve_scripts_dir --raw-un
 | **Core** | `vibe_orient` | AST symbol map, ranked context pack, call-graph trace, cycles, hotspots, heuristic audit, and session SHA-256 dedup |
 | **Core** | `vibe_slice` | Multi-symbol / line-range slicing with `skeleton=true` literal folding, batch `search_queries`, live SHA-256 dedup, and `raw_unredacted=true` |
 | **Core** | `vibe_edit_and_ship` | Atomic multi-file apply/undo (including zero-target AST `symbol` / `start_line..end_line` edits with `expect_sha256`) and dry-run codemods |
-| **Core** | `vibe_ship` | Pre-ship verify gate (changed-files baseline), semantic diff, `token_tree` repo breakdown, meter, handoff, and AST sharding |
+| **Core** | `vibe_ship` | Pre-ship verify gate (changed-files baseline), semantic diff, `token_tree` repo breakdown, **`session_audit` transcript leak detector**, meter, handoff, and AST sharding |
 | **Optional** | `vibe_run` | Timeout-protected (`120s`) compressed command runner with `site-packages`/`node_modules` stack-trace folding and localhost smoke probe |
 | **Optional** | `vibe_generate` | Deterministic WCAG design tokens, project blueprints, and AST-derived test stubs |
 
@@ -168,8 +169,8 @@ $ python scripts/vibe.py slice vibe_mcp_server.py::_resolve_scripts_dir --raw-un
 - **Optimistic edit guards** — Symbol and line-span edits accept `expect_sha256` to abort safely if a file changed on disk.
 - **Process & network boundaries** — `vibe_run` kills timed-out process trees (`120s` default); `vibe_probe` blocks non-local hosts and remote redirects unless `--allow-remote` is set.
 - **Hot-reloading** — Leaf command modules reload automatically on `mtime_ns` changes without restarting your editor.
-- **Host approval preserved** — `rules/AGENTS.md` keeps shell commands and file edits on your host agent's built-in approval tools.
-- **Honest limits** — CWE/secret checks are regex heuristics (not full taint analysis), the MCP server handles requests synchronously, and code slicing cannot shrink long uncompacted chat history or images.
+- **Output-token discipline** — `rules/AGENTS.md` routes `>20`-line code edits to zero-target `vibe_edit_and_ship`, noisy test/build runs to `vibe_run`, and multi-image lookdev checks to single contact sheets while keeping interactive/git commands on host tools.
+- **Honest limits** — CWE/secret checks are regex heuristics (not full taint analysis), the MCP server handles requests synchronously, and code slicing cannot shrink long uncompacted chat history or images (use `vibe_ship(action="session_audit")` + `/compact`).
 
 ---
 
@@ -180,7 +181,7 @@ $ python scripts/vibe.py slice vibe_mcp_server.py::_resolve_scripts_dir --raw-un
 
 ## Tests
 
-30 automated unit tests on Ubuntu and Windows CI:
+31 automated unit tests on Ubuntu and Windows CI:
 
 ```bash
 python -m unittest discover -s tests -v

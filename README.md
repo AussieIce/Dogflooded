@@ -6,9 +6,13 @@
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-green.svg)](#requirements)
 [![MCP Compatible](https://img.shields.io/badge/MCP-JSON--RPC%202.0-purple.svg)](#quickstart)
 
-Local, **zero-dependency** MCP server (`v1.3.0`) and Python/Node code-intelligence toolkit that cuts AI coding round-trips, input-token bloat, and edit output-token echoing via AST mapping, surgical symbol slicing, literal folding, session SHA-256 deduplication, and rollbackable multi-file edits.
+**Stop paying 5× output tokens to echo old code — and stop re-sending unchanged files into context.**
+
+Local, **zero-dependency** Python 3.10+ MCP server (`v1.3.0`, optional Node.js for TS/JS AST) for surgical AST slicing, data-literal folding (`-94.5%`), live SHA-256 session read dedup (`-97.5%`), and zero-target symbol edits (`-49.7%` output tokens).
 
 Works with **Antigravity**, **Claude Code**, **Claude Desktop**, **OpenAI Codex CLI**, and **Cursor**.
+
+![Dogflooded v1.3.0 Terminal Demo](assets/demo.svg)
 
 > [!IMPORTANT]
 > **Free & Open Source — Permanently.** If AI helped build it, it stays free. Dogflooded is and will always remain free and open source under the [MIT License](LICENSE). It will never be put behind a paywall, requires no account or subscription, and will never be locked behind a company or third-party platform. If any site charges money or requires sign-up to access Dogflooded, it is not affiliated with this project.

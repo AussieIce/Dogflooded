@@ -7,12 +7,12 @@
 By default, most coding agents ignore lazy-loaded MCP tools and fall back to built-in `read_file` on every turn. Add this short rule to your `CLAUDE.md`, `AGENTS.md`, or `.cursorrules` so the agent uses Dogflooded where it actually saves context:
 
 ```markdown
-## Dogflooded / Vibe Overdrive MCP Routing
-- For code files over **250 lines** or unfamiliar repos, call `vibe_orient` or `vibe_slice` FIRST instead of reading whole files.
+## Dogflooded / Vibe Overdrive v1.8.0 MCP Routing
+- Before editing code or diagnosing a stack trace, call `vibe_orient(path=".", query="<task or traceback>", autopilot=true)` to get edit-ready AST slices, SHA-256 hashes, caller contracts, and targeted unit-test commands in 1 turn.
+- For code files over **200 lines**, call `vibe_slice` (`signatures_only: true` for API scans, `skeleton: true` to fold large literals, `raw_unredacted: true` for verbatim patch prep) instead of reading whole files.
+- When changing 1–10 lines inside a function across 25+ languages, use `vibe_edit_and_ship` with `{"file": "...", "symbol": "fn", "sub": [["old", "new"]]}` (`targeted_tests: true`) or `vibe_ship(action="dsl", query='@sub ...')` to avoid echoing unchanged lines.
 - Skip `vibe_*` and use built-in file reads for small files (<200 lines), configs, Markdown, images, or PDFs.
-- Pass `raw_unredacted: true` (and omit `minify: true`) to `vibe_slice` when preparing verbatim edit targets.
-- Keep shell commands and file edits on built-in tools unless explicitly asked to run `vibe_run` or `vibe_edit_and_ship`.
-- On long sessions (>100k context or image-heavy chats), compact chat history — code slicing cannot shrink history or images.
+- On long sessions (>100k context or >=4 images), run `vibe_ship(action="compact")` then compact chat history — tool output slicing cannot shrink prior history or images.
 ```
 
 ## 1. Claude Code (CLI)

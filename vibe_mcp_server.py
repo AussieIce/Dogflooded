@@ -515,8 +515,8 @@ def _dedup_slice_blocks(
             if exact_hit or subsumed_hit:
                 saved = max(1, body_tok - 12)
                 dedup_saved += saved
-                stub = "{}\n[ALREADY IN SESSION CONTEXT: {} (-{:,} tok); force_full=true]".format(
-                    hdr, span_sha if subsumed_hit else body_sha, saved
+                stub = "{}\n[ALREADY IN SESSION CONTEXT (-{:,} tok); force_full=true]".format(
+                    hdr, saved
                 )
                 out_chunks.append(stub)
                 running_tok += vibe_common.estimate_tokens(stub)
@@ -574,16 +574,19 @@ def _dedup_slice_blocks(
 
     res = "\n\n".join(out_chunks)
     if footer_lines:
-        ft = footer_lines[0]
-        tags: List[str] = []
-        if dedup_saved > 0:
-            tags.append("session_dedup=-{:,} tok".format(dedup_saved))
-        if delta_saved > 0:
-            tags.append("delta_dedup=-{:,} tok".format(delta_saved))
-        if spill_deferred > 0:
-            tags.append("spill_guard_deferred={}".format(spill_deferred))
-        if tags and ft.endswith("]"):
-            ft = ft[:-1] + " | " + " | ".join(tags) + "]"
+        if emitted_full_blocks == 0 and dedup_saved > 0 and delta_saved == 0 and spill_deferred == 0:
+            ft = "[vibe: dedup receipt | session_dedup=-{:,} tok]".format(dedup_saved)
+        else:
+            ft = footer_lines[0]
+            tags: List[str] = []
+            if dedup_saved > 0:
+                tags.append("session_dedup=-{:,} tok".format(dedup_saved))
+            if delta_saved > 0:
+                tags.append("delta_dedup=-{:,} tok".format(delta_saved))
+            if spill_deferred > 0:
+                tags.append("spill_guard_deferred={}".format(spill_deferred))
+            if tags and ft.endswith("]"):
+                ft = ft[:-1] + " | " + " | ".join(tags) + "]"
         res = (res + "\n" + ft) if res else ft
     return res
 

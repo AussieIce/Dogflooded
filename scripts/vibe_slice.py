@@ -852,29 +852,75 @@ def main(argv: Optional[List[str]] = None) -> int:
         touched_files[fpath] = len(text)
         return text, lines
 
-    def _prepare_pairs(fpath: Path, text: str, lines: List[str], pairs: List[Tuple[int, str]], rel: str = "") -> List[Tuple[int, str]]:
-        res = pairs
-        if args.skeleton:
-            if fpath not in literal_cache:
-                lang = vc.detect_language(fpath)
-                if lang == "python":
-                    spans = _analyze_python_large_literals(text, min_lines=10)
-                    cpfx = "#"
-                else:
-                    spans = _analyze_generic_large_literals(lines, min_lines=12)
-                    cpfx = "#" if lang in _HASH_COMMENT_LANGS else "//"
-                literal_cache[fpath] = (spans, cpfx)
-            spans, cpfx = literal_cache[fpath]
-            res = fold_literal_pairs(res, spans, rel or fpath.name, comment_prefix=cpfx)
+    def _fold_only(fpath: Path, text: str, lines: List[str], pairs: List[Tuple[int, str]], rel: str = "") -> List[Tuple[int, str]]:
+        if not args.skeleton:
+            return pairs
+        if fpath not in literal_cache:
+            lang = vc.detect_language(fpath)
+            if lang == "python":
+                spans = _analyze_python_large_literals(text, min_lines=10)
+                cpfx = "#"
+            else:
+                spans = _analyze_generic_large_literals(lines, min_lines=12)
+                cpfx = "#" if lang in _HASH_COMMENT_LANGS else "//"
+            literal_cache[fpath] = (spans, cpfx)
+        spans, cpfx = literal_cache[fpath]
+        return fold_literal_pairs(pairs, spans, rel or fpath.name, comment_prefix=cpfx)
+
+    def _minify_only(fpath: Path, text: str, lines: List[str], pairs: List[Tuple[int, str]]) -> List[Tuple[int, str]]:
         if not args.minify:
-            return res
+            return pairs
         if fpath not in minify_cache:
             lang = vc.detect_language(fpath)
             py_info = _analyze_python_minify(text) if lang == "python" else None
             blk_info = _analyze_block_comments(lines) if lang in _BLOCK_COMMENT_LANGS else None
             minify_cache[fpath] = (lang, py_info, blk_info)
         lang, py_info, blk_info = minify_cache[fpath]
-        return minify_pairs(res, lang, py_analysis=py_info, block_comment_lines=blk_info)
+        return minify_pairs(pairs, lang, py_analysis=py_info, block_comment_lines=blk_info)
+
+    def _prepare_pairs(fpath: Path, text: str, lines: List[str], pairs: List[Tuple[int, str]], rel: str = "") -> List[Tuple[int, str]]:
+        return _minify_only(fpath, text, lines, _fold_only(fpath, text, lines, pairs, rel=rel))
+
+    def _render_slice_body(
+        fpath: Path,
+        text: str,
+        lines: List[str],
+        raw_pairs: List[Tuple[int, str]],
+        limit_lines: int,
+        rel: str = "",
+    ) -> List[str]:
+        """Render numbered slice lines with same-window elision and a BPE never-inflate guard."""
+        if not raw_pairs:
+            return []
+        # 1. Fold large literals first so literal-heavy functions that fit after folding are not elided.
+        folded = _fold_only(fpath, text, lines, raw_pairs, rel=rel)
+        # 2. Apply middle-elision BEFORE minify so capped slices compare the exact same source span
+        #    (fixes default-capped minify packing extra middle code lines and exceeding verbatim BPE tokens).
+        if len(folded) <= limit_lines:
+            cand_lines = _format_numbered(
+                _minify_only(fpath, text, lines, folded),
+                limit_lines,
+                mark_gaps=False,
+                compact=args.minify,
+            )
+        else:
+            head_n = max(10, int(limit_lines * 0.72))
+            tail_n = max(5, limit_lines - head_n - 1)
+            omitted = len(folded) - head_n - tail_n
+            width = max(4, len(str(folded[-1][0])))
+            head_p = _minify_only(fpath, text, lines, folded[:head_n])
+            tail_p = _minify_only(fpath, text, lines, folded[-tail_n:])
+            cand_lines = (
+                _format_numbered(head_p, head_n + 2, mark_gaps=False, compact=args.minify)
+                + [" " * width + "| ... ({} lines omitted; pass --max-lines {} to expand) ...".format(omitted, len(folded))]
+                + _format_numbered(tail_p, tail_n + 2, mark_gaps=False, compact=args.minify)
+            )
+        # 3. Never-inflate BPE guard: if skeleton/minify ever costs >= verbatim on the same window, keep verbatim.
+        if args.minify or args.skeleton:
+            verb_lines = _format_numbered(raw_pairs, limit_lines, mark_gaps=False, compact=False)
+            if vc.estimate_tokens("\n".join(cand_lines)) >= vc.estimate_tokens("\n".join(verb_lines)):
+                return verb_lines
+        return cand_lines
 
     def _maybe_imports(fpath: Path, text: str, lines: List[str], rel: str) -> None:
         if not args.with_imports or fpath in imports_emitted:
@@ -927,10 +973,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 else:
                     s = max(1, active_sym["start"] - pad)
                     e = min(len(lines), active_sym["end"] + pad)
-                    pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e), rel=rel)
+                    raw_p = vc.safe_slice_lines(lines, s, e)
                     sha12 = _span_sha12(lines, active_sym["start"], active_sym["end"])
                     hdr = "=== {}::{} [L{}-{} | sha256={}] ===".format(rel, active_sym["qualname"], active_sym["start"], active_sym["end"], sha12)
-                    out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton), compact=args.minify)))
+                    out_blocks.append("\n".join([hdr] + _render_slice_body(fpath, text, lines, raw_p, max_lines, rel=rel)))
             if len(hits) > 3:
                 others = ", ".join(
                     "{}::{}[L{}]".format(vc.rel_posix(p, root_dir), s["qualname"], s["start"])
@@ -976,10 +1022,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             else:
                 s = max(1, req_s - pad)
                 e = min(len(lines), req_e + pad)
-                pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e), rel=rel)
+                raw_p = vc.safe_slice_lines(lines, s, e)
                 sha12 = _span_sha12(lines, req_s, min(len(lines), req_e))
                 hdr = "=== {} [L{}-{} of {} | sha256={}] ===".format(rel, req_s, req_e, len(lines), sha12)
-                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton), compact=args.minify)))
+                out_blocks.append("\n".join([hdr] + _render_slice_body(fpath, text, lines, raw_p, max_lines, rel=rel)))
 
         elif mode == "file_symbol":
             sym_query = parsed["symbol"]
@@ -1009,10 +1055,10 @@ def main(argv: Optional[List[str]] = None) -> int:
                 for sym in matches[:3]:
                     s = max(1, sym["start"] - pad)
                     e = min(len(lines), sym["end"] + pad)
-                    pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e), rel=rel)
+                    raw_p = vc.safe_slice_lines(lines, s, e)
                     sha12 = _span_sha12(lines, sym["start"], sym["end"])
                     hdr = "=== {}::{} [L{}-{} | sha256={}] ===".format(rel, sym["qualname"], sym["start"], sym["end"], sha12)
-                    out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton), compact=args.minify)))
+                    out_blocks.append("\n".join([hdr] + _render_slice_body(fpath, text, lines, raw_p, max_lines, rel=rel)))
 
         else:
             if args.signatures:

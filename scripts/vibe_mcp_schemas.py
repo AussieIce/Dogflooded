@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""MCP Tool Definitions (JSON Schemas) for vibe_mcp_server.
+"""Compact MCP Tool Definitions (JSON Schemas) for vibe_mcp_server.
 
-Strictly 6 high-ROI tools exposed over JSON-RPC 2.0 stdio.
+Strictly 6 tools exposed over JSON-RPC 2.0 stdio; descriptions are kept concise
+(~1,050 o200k_base tokens total, -60% vs v1.7) to minimize per-session schema overhead.
 """
 from __future__ import annotations
 
@@ -10,101 +11,64 @@ from typing import Any, Dict, List
 TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     {
         "name": "vibe_orient",
-        "description": (
-            "1-shot repo orientation with in-RAM AST indexing: ranked context pack, "
-            "symbol map, call-graph trace, hotspots, circular imports, and CWE audit."
-        ),
+        "description": "1-shot AST repo map, ranked context, call trace, cycles, CWE audit, or 1-turn task autopilot.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "default": ".", "description": "Repo or directory path."},
-                "query": {"type": "string", "description": "Task/keyword query for ranked context pack."},
+                "path": {"type": "string", "default": ".", "description": "Repo path."},
+                "query": {"type": "string", "description": "Task query or traceback for context/autopilot."},
                 "trace_symbol": {"type": "string", "description": "Symbol to trace callers/callees."},
-                "depth": {"type": "integer", "default": 2, "minimum": 1, "description": "Trace or map depth."},
+                "depth": {"type": "integer", "default": 2, "minimum": 1, "description": "Trace/map depth."},
                 "include_map": {"type": "boolean", "default": False, "description": "Include AST symbol map."},
                 "include_hotspots": {"type": "boolean", "default": False, "description": "Include complexity hotspots."},
-                "include_cycles": {"type": "boolean", "default": True, "description": "Check circular internal imports."},
-                "include_audit": {"type": "boolean", "default": True, "description": "Run 17-class CWE/supply-chain audit."},
-                "autopilot": {"type": "boolean", "default": False, "description": "1-turn task autopilot: edit-ready slices + sha256 + AST contracts/callers + targeted test command."},
-                "compact_wire": {"type": "boolean", "default": True, "description": "Losslessly factor repeated path prefixes (@p1=...) when saving >=12 tokens."},
-                "budget": {"type": "integer", "default": 1800, "minimum": 200, "description": "Max output token budget."},
-                "force_full": {"type": "boolean", "default": False, "description": "Bypass session duplicate-output deduplication."},
+                "include_cycles": {"type": "boolean", "default": True, "description": "Check circular imports."},
+                "include_audit": {"type": "boolean", "default": True, "description": "Run CWE audit."},
+                "autopilot": {"type": "boolean", "default": False, "description": "1-turn slices + sha256 + callers + targeted test cmd."},
+                "compact_wire": {"type": "boolean", "default": True, "description": "Alias repeated path prefixes (@p1=...)."},
+                "budget": {"type": "integer", "default": 1800, "minimum": 200, "description": "Max output tokens."},
+                "force_full": {"type": "boolean", "default": False, "description": "Bypass session dedup."},
             },
             "additionalProperties": False,
         },
     },
     {
         "name": "vibe_slice",
-        "description": (
-            "Exact surgical symbol/line-range extractor or definition-first code search with "
-            "secret redaction & injection tagging. Omit minify=true when preparing verbatim edit targets."
-        ),
+        "description": "AST symbol/line-range slice or definition search (secret-redacted). Omit minify for verbatim edits.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "root": {"type": "string", "default": ".", "description": "Repo root for relative paths."},
-                "targets": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Targets like ['src/auth.py::verify', 'src/api.py:10-40'].",
-                },
-                "search_query": {"type": "string", "description": "Single code search query (runs vibe_search)."},
-                "search_queries": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Batch multiple code search queries in 1 call (budget split evenly).",
-                },
-                "defs_only": {"type": "boolean", "default": False, "description": "Match definitions only in search."},
-                "with_imports": {"type": "boolean", "default": False, "description": "Prepend file import headers."},
-                "minify": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Strip comments/blank runs; omit when preparing verbatim edit targets.",
-                },
-                "skeleton": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Fold large multi-line data literals (>=10 lines) while keeping all signatures, control flow, and calls.",
-                },
-                "signatures_only": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Emit ultra-compact AST typed signatures, line ranges, and 1-line docstrings (~90-95% fewer tokens for API/Q&A inspection).",
-                },
-                "raw_unredacted": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Disable secret redaction and injection tagging for exact verbatim edit targets.",
-                },
-                "force_full": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Bypass session unchanged-slice deduplication and re-emit full body.",
-                },
+                "root": {"type": "string", "default": ".", "description": "Repo root."},
+                "targets": {"type": "array", "items": {"type": "string"}, "description": "e.g. ['src/a.py::fn', 'src/b.py:10-40']."},
+                "search_query": {"type": "string", "description": "Code search query."},
+                "search_queries": {"type": "array", "items": {"type": "string"}, "description": "Batched search queries."},
+                "defs_only": {"type": "boolean", "default": False, "description": "Search definitions only."},
+                "with_imports": {"type": "boolean", "default": False, "description": "Prepend file imports."},
+                "minify": {"type": "boolean", "default": False, "description": "Strip comments/blanks."},
+                "skeleton": {"type": "boolean", "default": False, "description": "Fold literals >=10 lines."},
+                "signatures_only": {"type": "boolean", "default": False, "description": "AST signatures + line spans only."},
+                "raw_unredacted": {"type": "boolean", "default": False, "description": "Verbatim unredacted text for edits."},
+                "force_full": {"type": "boolean", "default": False, "description": "Bypass session dedup."},
                 "max_lines": {"type": "integer", "default": 160, "minimum": 10, "description": "Max lines per slice."},
-                "budget": {"type": "integer", "default": 1200, "minimum": 100, "description": "Max token budget for search and multi-target MCP spill-guard."},
+                "budget": {"type": "integer", "default": 1200, "minimum": 100, "description": "Search / multi-target spill budget."},
             },
             "additionalProperties": False,
         },
     },
     {
         "name": "vibe_edit_and_ship",
-        "description": (
-            "Atomic multi-file patch (target/replace, ops, write, delete) or token-safe scoped codemod "
-            "(rename, strip-debug, replace, undo) + instant ship verification in ONE call."
-        ),
+        "description": "Atomic AST/line/target edits (with sub/insert/delete_symbol), scoped codemods, undo, and ship gate.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "default": ".", "description": "Project root directory."},
+                "path": {"type": "string", "default": ".", "description": "Project root."},
                 "edits": {
                     "type": "array",
                     "items": {"type": "object"},
-                    "description": "vibe_apply edit objects ({file, symbol+sub:[[old,new]] | symbol+insert_after:[anchor,code] | symbol+insert_before:[anchor,code] | symbol+delete_symbol:true | symbol/replace | start_line+end_line/replace | target/replace | ops | write | delete, expect_sha256?}). Zero-echo AST symbol mutations cut edit output tokens by 95-99%.",
+                    "description": "Edits: {file, symbol, expect_sha256?, sub:[[old,new]] | insert_after:[anchor,code] | insert_before:[anchor,code] | delete_symbol:true | replace} or {file, start_line, end_line, replace} or {file, target, replace} or {file, write|delete}.",
                 },
                 "codemod": {
                     "type": "object",
-                    "description": "Scoped refactor: {action: rename|strip-debug|replace|undo, old, new, pattern, replacement, regex, include, exclude, files, ext, apply}.",
+                    "description": "Refactor: {action, old, new, pattern, replacement, regex, ext, include, exclude, files, apply}.",
                     "properties": {
                         "action": {"type": "string", "enum": ["rename", "strip-debug", "replace", "undo"]},
                         "old": {"type": "string"},
@@ -119,71 +83,62 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                         "apply": {"type": "boolean"},
                     },
                 },
-                "undo_apply": {"type": "boolean", "default": False, "description": "Restore last vibe_apply snapshot."},
-                "dry_run": {"type": "boolean", "default": False, "description": "Validate/preview without writing."},
-                "rollback_on_block": {"type": "boolean", "default": True, "description": "Auto-rollback if ship gate blocks."},
-                "fast": {"type": "boolean", "default": True, "description": "Fast ship verify (syntax/type/lint)."},
-                "targeted_tests": {"type": "boolean", "default": False, "description": "Auto-discover and run fast targeted unit tests covering edited files/symbols."},
-                "no_ship": {"type": "boolean", "default": False, "description": "Skip post-edit ship gate."},
+                "undo_apply": {"type": "boolean", "default": False, "description": "Undo last apply."},
+                "dry_run": {"type": "boolean", "default": False, "description": "Preview without writing."},
+                "rollback_on_block": {"type": "boolean", "default": True, "description": "Rollback if ship/tests fail."},
+                "fast": {"type": "boolean", "default": True, "description": "Fast syntax/lint verify."},
+                "targeted_tests": {"type": "boolean", "default": False, "description": "Run matched unit tests."},
+                "no_ship": {"type": "boolean", "default": False, "description": "Skip ship gate."},
             },
             "additionalProperties": False,
         },
     },
     {
         "name": "vibe_generate",
-        "description": (
-            "Zero-token deterministic generation directly to disk: WCAG 2.1 design token systems, "
-            "production vertical-slice blueprints, or AST-derived adversarial test stubs."
-        ),
+        "description": "Deterministic disk generator: WCAG design tokens, app blueprints, or AST test stubs.",
         "inputSchema": {
             "type": "object",
             "required": ["kind", "target"],
             "properties": {
-                "kind": {"type": "string", "enum": ["design", "blueprint", "test_stub"], "description": "Generator kind."},
-                "target": {"type": "string", "description": "Output file path (design), dir (blueprint), or source file (test_stub)."},
-                "theme": {"type": "string", "default": "obsidian", "description": "Theme preset (obsidian|editorial|kinetic|botanical|brutalist|cyber|warm-minimal|aurora)."},
-                "mode": {"type": "string", "default": "both", "description": "Color mode (dark|light|both)."},
-                "accent": {"type": "string", "description": "Optional custom hex accent color."},
-                "format": {"type": "string", "default": "css", "description": "Design format (css|tailwind|json|summary)."},
-                "blueprint": {"type": "string", "default": "react-app", "description": "Blueprint template (react-app|python-cli|node-api)."},
-                "name": {"type": "string", "default": "app", "description": "Project/package name for blueprint."},
-                "framework": {"type": "string", "default": "auto", "description": "Test framework (auto|pytest|unittest|vitest)."},
-                "overwrite": {"type": "boolean", "default": False, "description": "Overwrite existing files."},
+                "kind": {"type": "string", "enum": ["design", "blueprint", "test_stub"]},
+                "target": {"type": "string", "description": "Output file/dir or source file."},
+                "theme": {"type": "string", "default": "obsidian", "description": "obsidian|editorial|kinetic|botanical|brutalist|cyber|warm-minimal|aurora."},
+                "mode": {"type": "string", "default": "both", "description": "dark|light|both."},
+                "accent": {"type": "string", "description": "Hex accent."},
+                "format": {"type": "string", "default": "css", "description": "css|tailwind|json|summary."},
+                "blueprint": {"type": "string", "default": "react-app", "description": "react-app|python-cli|node-api."},
+                "name": {"type": "string", "default": "app"},
+                "framework": {"type": "string", "default": "auto", "description": "auto|pytest|unittest|vitest."},
+                "overwrite": {"type": "boolean", "default": False},
             },
             "additionalProperties": False,
         },
     },
     {
         "name": "vibe_run",
-        "description": (
-            "Compressed shell command execution (secret & prompt-injection scrubbed) "
-            "or zero-token localhost HTTP/HTML/asset/API runtime smoke probe."
-        ),
+        "description": "Log-compressed command runner (auto-filters tests/git/blender/photoshop/chrome) or HTTP probe.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "cmd": {"type": "string", "description": "Shell command to execute and compress."},
-                "cwd": {"type": "string", "default": ".", "description": "Working directory for cmd."},
-                "mode": {"type": "string", "default": "auto", "description": "Compression profile (auto|test|build|git|lint|install|blender|photoshop|chrome|raw)."},
-                "probe_url": {"type": "string", "description": "Target http:// or https:// URL to smoke probe."},
-                "probe_api": {"type": "string", "description": "Comma-separated API paths (e.g. '/health,/api/v1')."},
-                "budget": {"type": "integer", "default": 900, "minimum": 100, "description": "Max output token budget."},
-                "timeout": {"type": "integer", "default": 120, "minimum": 1, "description": "Kill cmd (and children) after N seconds."},
-                "allow_remote": {"type": "boolean", "default": False, "description": "Allow probing non-local hosts."},
+                "cmd": {"type": "string", "description": "Shell command."},
+                "cwd": {"type": "string", "default": "."},
+                "mode": {"type": "string", "default": "auto", "description": "auto|test|build|git|lint|install|blender|photoshop|chrome|raw."},
+                "probe_url": {"type": "string", "description": "Local HTTP(S) URL to smoke probe."},
+                "probe_api": {"type": "string", "description": "Comma-separated API paths."},
+                "budget": {"type": "integer", "default": 900, "minimum": 100},
+                "timeout": {"type": "integer", "default": 120, "minimum": 1},
+                "allow_remote": {"type": "boolean", "default": False},
             },
             "additionalProperties": False,
         },
     },
     {
         "name": "vibe_ship",
-        "description": (
-            "Unified ship gate, semantic diff/snapshot, token/$ meter, session handoff, "
-            "AST token-splitting, Reflexion memory bank, and working-state notes."
-        ),
+        "description": "Ship gate, AST ground/verify_answer, autopilot, VibeDSL, diff, compact handoff, shard split, and memory.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "default": ".", "description": "Repository or target path."},
+                "path": {"type": "string", "default": "."},
                 "action": {
                     "type": "string",
                     "default": "ship",
@@ -208,18 +163,17 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                         "memory_recall",
                         "state_note",
                     ],
-                    "description": "Operation to run.",
                 },
-                "fast": {"type": "boolean", "default": True, "description": "Fast verify mode for ship."},
-                "force": {"type": "boolean", "default": False, "description": "Bypass ship unchanged-repo cache."},
-                "price_in": {"type": "number", "default": 3.0, "description": "Input USD per 1M tokens for meter/experiment."},
-                "query": {"type": "string", "description": "Query for memory_recall/ground/autopilot, VibeDSL script for dsl, or draft markdown for verify_answer."},
-                "symptom": {"type": "string", "description": "Bug symptom for memory_learn."},
-                "cause": {"type": "string", "description": "Root cause for memory_learn."},
-                "rule": {"type": "string", "description": "Prevention rule for memory_learn or memory_invariant."},
-                "tags": {"type": "string", "description": "Comma-separated tags for memory entries."},
-                "done": {"type": "string", "description": "Completed milestone for state_note."},
-                "decision": {"type": "string", "description": "Architecture decision for state_note."},
+                "fast": {"type": "boolean", "default": True},
+                "force": {"type": "boolean", "default": False},
+                "price_in": {"type": "number", "default": 3.0},
+                "query": {"type": "string", "description": "Target symbol (ground), task/traceback (autopilot), VibeDSL script (dsl), draft (verify_answer), or recall query."},
+                "symptom": {"type": "string"},
+                "cause": {"type": "string"},
+                "rule": {"type": "string"},
+                "tags": {"type": "string"},
+                "done": {"type": "string"},
+                "decision": {"type": "string"},
             },
             "additionalProperties": False,
         },

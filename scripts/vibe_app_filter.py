@@ -214,7 +214,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not fp.is_file():
             print(f"Error: file not found: {args.target}", file=sys.stderr)
             return 1
-        raw = fp.read_text(encoding="utf-8", errors="replace")
+        raw_bytes = fp.read_bytes()
+        if raw_bytes.startswith((b"\xff\xfe", b"\xfe\xff")):
+            raw = raw_bytes.decode("utf-16", errors="replace")
+        else:
+            raw = raw_bytes.decode("utf-8", errors="replace").replace("\x00", "")
     out, meta = filter_payload(raw, app=args.app)
     print(out)
     print(

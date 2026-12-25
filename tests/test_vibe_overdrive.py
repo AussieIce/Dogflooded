@@ -664,12 +664,13 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
         )
         self.assertEqual(p.returncode, 0, msg=p.stderr)
         data = json.loads(p.stdout)
-        self.assertIn("realistic", data)
-        self.assertIn("v12_data_module", data)
-        self.assertLess(
-            data["v12_data_module"]["skeleton_minify_slice_tokens"],
-            data["v12_data_module"]["full_symbol_slice_tokens"],
-        )
+        self.assertIn("tier1_corpus_census", data)
+        self.assertIn("tier2_two_symbol_retrieval", data)
+        self.assertIn("tier3_fixtures_and_controls", data)
+        lit = data["tier3_fixtures_and_controls"]["literal_heavy_180entry_fixture"]
+        self.assertLess(lit["skeleton_minify_symbol_tokens"], lit["verbatim_symbol_tokens"])
+        census = data["tier1_corpus_census"]
+        self.assertEqual(census["skeleton_leq_verbatim_count"], census["file_count"])
         # Verify console_script entrypoint scripts.vibe:main accepts zero args cleanly
         if str(repo_root) not in sys.path:
             sys.path.insert(0, str(repo_root))
@@ -835,18 +836,33 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
     def test_slice_blocks_escaping_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             outer = Path(td)
-            secret = outer / "secret.txt"
+            secret_dir = outer / "secret_dir"
+            secret_dir.mkdir()
+            secret = secret_dir / "secret.txt"
             secret.write_text("TOP_SECRET\n", encoding="utf-8")
             proj = outer / "proj"
             proj.mkdir()
 
             link_path = proj / "leak.txt"
+            target_arg = "leak.txt"
             try:
                 os.symlink(str(secret), str(link_path))
             except OSError:
-                self.skipTest("OS does not permit unprivileged symlink creation")
+                if os.name == "nt":
+                    junc = proj / "leak_dir"
+                    jr = subprocess.run(
+                        ["cmd", "/c", "mklink", "/J", str(junc), str(secret_dir)],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                    if jr.returncode != 0:
+                        self.skipTest("OS does not permit unprivileged symlink or junction creation")
+                    target_arg = "leak_dir/secret.txt"
+                else:
+                    self.skipTest("OS does not permit unprivileged symlink creation")
             p2 = subprocess.run(
-                [sys.executable, str(SCRIPTS_DIR / "vibe_slice.py"), "--root", str(proj), "--no-telemetry", "leak.txt"],
+                [sys.executable, str(SCRIPTS_DIR / "vibe_slice.py"), "--root", str(proj), "--no-telemetry", target_arg],
                 capture_output=True,
                 text=True,
                 timeout=15,
@@ -1474,6 +1490,41 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             _out, is_err = mod._handle_vibe_ship({"path": td, "action": "dsl", "query": prog})
             self.assertFalse(is_err)
             self.assertIn("'hello'", (root / "pkg" / "sub" / "mod.py").read_text(encoding="utf-8"))
+
+    def test_v18_codex_audit_capped_skeleton_never_inflates_and_compact_schema(self) -> None:
+        mod = _load_mcp_module()
+        import vibe_common as vc
+        import vibe_mcp_schemas as vschemas
+
+        # 1. MCP wire schema must stay lean (< 2,000 tokens across all 6 tools combined)
+        wire = json.dumps(vschemas.TOOL_DEFINITIONS, ensure_ascii=False, separators=(",", ":"))
+        self.assertLess(vc.estimate_tokens(wire), 2000)
+
+        repo_root = SCRIPTS_DIR.parent
+        # 2. Default-capped (max_lines=160) skeleton+minify on visit_Call must strictly reduce tokens vs verbatim
+        mod._SESSION_SENT_HASHES.clear()
+        s_verb, e1 = mod._handle_vibe_slice(
+            {"root": str(repo_root), "targets": ["scripts/vibe_audit.py::_PythonAuditor.visit_Call"], "raw_unredacted": True}
+        )
+        mod._SESSION_SENT_HASHES.clear()
+        s_skel, e2 = mod._handle_vibe_slice(
+            {"root": str(repo_root), "targets": ["scripts/vibe_audit.py::_PythonAuditor.visit_Call"], "skeleton": True, "minify": True}
+        )
+        self.assertFalse(e1 or e2)
+        self.assertLess(vc.estimate_tokens(s_skel), vc.estimate_tokens(s_verb))
+
+        # 3. Deterministic compact handoff must produce identical token counts across repeated runs
+        bench_file = repo_root / "benchmarks" / "run_bench.py"
+        if bench_file.is_file():
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("run_bench_mod", str(bench_file))
+            assert spec and spec.loader
+            rb = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(rb)
+            c1 = rb.bench_deterministic_compact_handoff()
+            c2 = rb.bench_deterministic_compact_handoff()
+            self.assertEqual(c1["compact_handoff_only_tokens"], c2["compact_handoff_only_tokens"])
+            self.assertEqual(c1["handoff_plus_active_symbol_slice_tokens"], c2["handoff_plus_active_symbol_slice_tokens"])
 
 
 if __name__ == "__main__":

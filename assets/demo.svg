@@ -36,52 +36,52 @@
   <circle cx="20" cy="18" r="5.5" fill="#ff5f56"/>
   <circle cx="38" cy="18" r="5.5" fill="#ffbd2e"/>
   <circle cx="56" cy="18" r="5.5" fill="#27c93f"/>
-  <text x="410" y="22" text-anchor="middle" class="title">dogflooded v1.8.0 — 1-turn AST autopilot, VibeDSL micro-patches &amp; 25-language cartographer</text>
+  <text x="410" y="22" text-anchor="middle" class="title">dogflooded v1.8.0 — 1-turn AST autopilot, VibeDSL micro-patches &amp; 3-tier o200k_base verified suite</text>
 
   <!-- Step 1: 1-Turn Task Autopilot -->
   <g class="line l1">
-    <text x="20" y="62" class="mono"><tspan class="prompt">$</tspan> <tspan class="cmd">vibe_orient(query="check_signature_drift", autopilot=true)</tspan> <tspan class="muted"># replaces 4 turns</tspan></text>
+    <text x="20" y="62" class="mono"><tspan class="prompt">$</tspan> <tspan class="cmd">vibe_orient(query="check_signature_drift", autopilot=true)</tspan> <tspan class="muted"># 4 turns -&gt; 1 turn</tspan></text>
   </g>
   <g class="line l2">
-    <text x="20" y="84" class="mono cyan"># VIBE AUTOPILOT: edit-ready slice [sha256=7f19c204ab11] + callers + fast_test</text>
+    <text x="20" y="84" class="mono cyan"># VIBE AUTOPILOT: edit-ready slice [sha256=c7f07b3fb4bd] + caller ripples + fast_test</text>
   </g>
   <g class="line l3">
-    <text x="20" y="104" class="mono green">[vibe: ~1,031 tok vs ~37,980 raw (-97.3%) | -152,169 billed session tok on 50k chat (-74.9%)]</text>
+    <text x="20" y="104" class="mono green">[o200k: 1,208 tok vs 1,977 4-step rg+reads (-38.9%) | -74.5% modeled 50k session ledger]</text>
   </g>
 
-  <!-- Step 2: VibeDSL & Symbol-Scoped Micro-Sub (-98.5% output tokens) -->
+  <!-- Step 2: VibeDSL & Symbol-Scoped Micro-Sub (-98.2% edit request tokens) -->
   <g class="line l4">
     <text x="20" y="138" class="mono"><tspan class="prompt">$</tspan> <tspan class="cmd">dogflooded-cli dsl '@sub pipeline.py::transform_payload "scale = 2" -&gt; "scale = 4"; @verify targeted'</tspan></text>
   </g>
   <g class="line l6">
-    <text x="20" y="160" class="mono green">✓ AST-isolated symbol micro-patch: 24 output tok vs 1,596 full symbol (-98.5% output tok)</text>
-    <text x="20" y="178" class="mono cyan">✓ targeted_tests: PASS (1 targeted unit test in 0.14s) · caller signature-drift: 0 broken</text>
+    <text x="20" y="160" class="mono green">✓ AST-isolated @sub request: 40 o200k req tok vs 2,272 symbol+replace (-98.2%, byte-identical)</text>
+    <text x="20" y="178" class="mono cyan">✓ targeted_tests: PASS (matched unit test in &lt;1s) · polyglot caller signature-drift: 0 broken</text>
   </g>
 
   <!-- Step 3: Post-Edit Incremental Delta Slice Dedup -->
   <g class="line l7">
     <text x="20" y="212" class="mono"><tspan class="prompt">$</tspan> <tspan class="cmd">vibe_slice(targets=["pipeline.py::transform_payload"])</tspan> <tspan class="muted"># re-read after 1-line edit</tspan></text>
-    <text x="20" y="234" class="mono purple">[DELTA FROM PREVIOUS SLICE a1b2c3d4e5f6 -&gt; 9d0e1f2a3b4c (-91.5% tok): only +-2 changed lines]</text>
+    <text x="20" y="234" class="mono purple">[DELTA FROM PREVIOUS SLICE: 229 vs 2,819 o200k tok (-91.9%): only +-2 changed hunk lines]</text>
   </g>
 
-  <!-- Step 4: 1-shot AST Answer Grounding & Fact-Checker -->
+  <!-- Step 4: 1-shot AST Answer Grounding & Corpus Census -->
   <g class="line l9">
     <text x="20" y="268" class="mono"><tspan class="prompt">$</tspan> <tspan class="cmd">vibe_ship(action="ground", query="vibe_common.py::compute_savings")</tspan></text>
   </g>
   <g class="line l10">
-    <text x="20" y="290" class="mono cyan">1. compute_savings [cite: scripts/vibe_common.py:L339-L352]  pos_args=2..2 | callers: 3</text>
-    <text x="20" y="308" class="mono green">✓ Grounded in 136 tok vs 19,156 raw (-99.3%) · 25+ languages · 42 unit tests PASS</text>
+    <text x="20" y="290" class="mono cyan">1. compute_savings [cite: scripts/vibe_common.py:L379-L392]  pos_args=2..2 | callers: 4</text>
+    <text x="20" y="308" class="mono green">✓ 153 o200k tok vs 626 manual rg+callers (-75.6%) · 31/31 files improved · 48/48 tests PASS</text>
   </g>
 
-  <!-- Step 5: Connected Apps -->
+  <!-- Step 5: Corpus Census & Repeat Receipts -->
   <g class="line l11">
-    <text x="20" y="342" class="mono amber">[Connected Apps]  Blender -99.6% (47 tok)  ·  Chrome DOM -97.0% (108 tok)  ·  Photoshop -96.0%</text>
+    <text x="20" y="342" class="mono amber">[31-File o200k Census]  Skeleton vs File: -79.0% median  ·  Repeat Receipt vs Slice: -97.2% median</text>
   </g>
 
   <!-- Footer -->
   <g class="line l12">
     <line x1="20" y1="376" x2="800" y2="376" stroke="#30363d" stroke-width="1"/>
-    <text x="20" y="400" class="mono muted">Reproduce all 6 benchmarks live:  <tspan class="cmd">python benchmarks/run_bench.py</tspan></text>
+    <text x="20" y="400" class="mono muted">Reproduce 3-tier o200k audit:  <tspan class="cmd">uv run --with tiktoken python benchmarks/run_bench.py --corpus</tspan></text>
     <text x="20" y="422" class="mono muted">Free &amp; MIT Open Source · Zero dependencies · Claude Code · Codex · Gemini · Cursor · Antigravity</text>
   </g>
 </svg>

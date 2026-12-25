@@ -171,7 +171,7 @@ def _empty_state(fp: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _utc_now() -> str:
-    return datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%MZ")
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%MZ")
 
 
 def _clean_bullet(text: str, max_len: int = 120) -> str:

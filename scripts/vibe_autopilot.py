@@ -636,8 +636,12 @@ def build_autopilot_pack(
     candidate_syms.sort(key=lambda x: (-x[0], x[1].get("path", ""), int(x[2].get("start", 0))))
     file_scores.sort(key=lambda x: (-x[0], x[1].get("path", "")))
 
-    for _sc, rec, sym in candidate_syms:
+    top_cand_score = candidate_syms[0][0] if candidate_syms else 0.0
+    for sc, rec, sym in candidate_syms:
         if len(chosen) >= 3:
+            break
+        # Avoid dumping low-relevance secondary symbols that only share a generic subword!
+        if chosen and sc < top_cand_score * 0.68:
             break
         qn = str(sym.get("qualname") or sym.get("name") or "")
         key = (rec["path"], qn)
@@ -686,24 +690,38 @@ def build_autopilot_pack(
             hdr = f"=== {rel}::{qname} [L{s_ln}-{e_ln} | CRASH@L{crash_ln} | sha256={sha12}{dirty_tag}] ==="
             rendered = "\n".join([hdr] + body_lns)
         elif idx == 0 and span_len <= 42:
-            pairs = vc.safe_slice_lines(lines, s_ln, e_ln)
             hdr = f"=== {rel}::{qname} [L{s_ln}-{e_ln} | sha256={sha12} | verbatim{dirty_tag}] ==="
-            rendered = "\n".join([hdr] + vs._format_numbered(pairs, max_lines=45))
+            rendered = "\n".join([hdr] + lines[s_ln - 1 : e_ln])
         elif idx <= 1 and (used_slice_tok < slice_budget - 90):
-            raw_pairs = vc.safe_slice_lines(lines, s_ln, e_ln)
             lang = vc.detect_language(fpath)
-            if lang == "python":
-                spans = vs._analyze_python_large_literals(text, min_lines=10)
-                folded = vs.fold_literal_pairs(raw_pairs, spans, rel, comment_prefix="#")
-                py_info = vs._analyze_python_minify(text)
-                prepped = vs.minify_pairs(folded, lang, py_analysis=py_info)
+            sym_name_parts = {p.lower() for p in re.split(r"[_.]", qname) if p} | {qname.lower()}
+            extra_focus = [tk for tk in tokens if tk not in sym_name_parts and not any(tk in sp for sp in sym_name_parts)]
+            cap_lines = 38 if idx == 0 else 22
+            if idx == 0 and span_len >= 55 and extra_focus:
+                foc_lns = vs._intra_function_focus_lines(fpath, lines, s_ln, e_ln, extra_focus)
+                if len(foc_lns) > cap_lines:
+                    foc_lns = foc_lns[:26] + [f"    # ... ({len(foc_lns) - 34}L omitted)"] + foc_lns[-8:]
+                hdr = f"=== {rel}::{qname} [L{s_ln}-{e_ln} | sha256={sha12} | focus={','.join(extra_focus[:3])}{dirty_tag}] ==="
+                rendered = "\n".join([hdr] + foc_lns)
+            elif lang == "python":
+                xr = vs._ast_xray_python_lines(lines, s_ln, e_ln, rel_path=rel, minify_strings=True)
+                if xr is None:
+                    xr = [ln.rstrip() for ln in lines[s_ln - 1 : e_ln] if ln.strip() and not ln.lstrip().startswith("#")]
+                if len(xr) > cap_lines:
+                    h_n = max(8, int(cap_lines * 0.72))
+                    t_n = max(4, cap_lines - h_n - 1)
+                    xr = xr[:h_n] + [f"    # ... ({len(xr) - h_n - t_n}L omitted; vibe_slice full to expand)"] + xr[-t_n:]
+                hdr = f"=== {rel}::{qname} [L{s_ln}-{e_ln} | sha256={sha12} | xray{dirty_tag}] ==="
+                rendered = "\n".join([hdr] + xr)
             else:
-                spans = vs._analyze_generic_large_literals(lines, min_lines=12)
+                raw_pairs = vc.safe_slice_lines(lines, s_ln, e_ln)
+                spans = vs._analyze_generic_large_literals(lines, min_lines=10)
                 folded = vs.fold_literal_pairs(raw_pairs, spans, rel, comment_prefix="//")
-                prepped = vs.minify_pairs(folded, lang)
-            cap_lines = 46 if idx == 0 else 26
-            hdr = f"=== {rel}::{qname} [L{s_ln}-{e_ln} | sha256={sha12} | skeleton+min{dirty_tag}] ==="
-            rendered = "\n".join([hdr] + vs._format_numbered(prepped, max_lines=cap_lines, mark_gaps=True, compact=True))
+                prepped = [t for _, t in vs.minify_pairs(folded, lang)]
+                if len(prepped) > cap_lines:
+                    prepped = prepped[:24] + [f"  // ... ({len(prepped) - 31}L omitted)"] + prepped[-7:]
+                hdr = f"=== {rel}::{qname} [L{s_ln}-{e_ln} | sha256={sha12} | xray{dirty_tag}] ==="
+                rendered = "\n".join([hdr] + prepped)
         else:
             rendered = vs._render_signatures_block(
                 fpath, root, text, lines, rel, target_syms=[sym], hdr_label=f"{rel}::{qname}"
@@ -719,13 +737,13 @@ def build_autopilot_pack(
         used_slice_tok += rtok
 
     if slice_chunks:
-        sections.append("## 1. Primary Targets (Edit-Ready)\n" + "\n\n".join(slice_chunks))
+        sections.append("\n\n".join(slice_chunks))
 
-    # Section 2: Grounded Contracts, Caller Ripples & Past Pitfalls
+    # Section 2: Grounded Contracts, Caller Ripples & Past Pitfalls (compact zero-fluff block)
     if chosen:
         p_rec, p_sym, _ = chosen[0]
         p_qname = str(p_sym.get("qualname") or p_sym.get("name") or "")
-        g_card = vg.build_grounding_card(root, f"{p_rec['path']}::{p_qname}", budget=max(160, int(budget * 0.20)))
+        g_card = vg.build_grounding_card(root, f"{p_rec['path']}::{p_qname}", budget=max(150, int(budget * 0.20)))
         g_lines = [ln for ln in g_card.splitlines() if not ln.startswith("# ANSWER GROUNDING:")]
         ripples = extract_caller_ripples(root, p_qname, p_rec["path"], int(p_sym.get("start", 1)), limit=3)
         if ripples:
@@ -735,54 +753,43 @@ def build_autopilot_pack(
         for pf in pitfalls:
             g_lines.append("   " + pf)
         if g_lines:
-            sections.append("## 2. Contracts, Caller Ripples & Hazards\n" + "\n".join(g_lines))
+            sections.append("\n".join(g_lines))
 
-    # Section 3: Neighbor Signatures
-    primary_paths = {rec["path"] for rec, _, _ in chosen}
-    neighbor_lines: List[str] = []
-    for _fsc, frec in file_scores[:5]:
-        frel = frec["path"]
-        if frel in primary_paths:
-            continue
-        syms_preview = []
-        for s in frec.get("symbols", [])[:4]:
-            sn = str(s.get("name") or "")
-            sg = str(s.get("signature") or sn)
-            if sg.startswith("("):
-                sg = sn + sg
-            syms_preview.append(f"{sg}[L{s.get('start', 1)}]")
-        if syms_preview:
-            neighbor_lines.append(f"- `{frel}`: " + ", ".join(syms_preview))
-        if len(neighbor_lines) >= 3:
-            break
-    if neighbor_lines:
-        sections.append("## 3. Neighbor APIs\n" + "\n".join(neighbor_lines))
+    # Section 3: Neighbor Signatures ONLY when no confident symbol match was found
+    if top_cand_score < 22.0:
+        primary_paths = {rec["path"] for rec, _, _ in chosen}
+        neighbor_lines: List[str] = []
+        for _fsc, frec in file_scores[:4]:
+            frel = frec["path"]
+            if frel in primary_paths:
+                continue
+            syms_preview = []
+            for s in frec.get("symbols", [])[:3]:
+                sn = str(s.get("name") or "")
+                sg = str(s.get("signature") or sn)
+                if sg.startswith("("):
+                    sg = sn + sg
+                syms_preview.append(f"{sg}[L{s.get('start', 1)}]")
+            if syms_preview:
+                neighbor_lines.append(f"- `{frel}`: " + ", ".join(syms_preview))
+            if len(neighbor_lines) >= 2:
+                break
+        if neighbor_lines:
+            sections.append("\n".join(neighbor_lines))
 
-    # Section 4: Fast Targeted Test Command + Zero-Echo Patch Templates
+    # Section 4: Fast Targeted Test Command
     tinfo = discover_targeted_tests(root, touched_rels, touched_syms)
-    verify_lines: List[str] = []
     if tinfo["cmd_str"]:
-        verify_lines.append(f"- fast_test: `{tinfo['cmd_str']}`")
+        sections.append(f"fast_test: `{tinfo['cmd_str']}`")
     else:
-        verify_lines.append("- fast_test: [none matched — add unit test or run `vibe_ship`]")
-    if chosen:
-        r0, s0, _ = chosen[0]
-        qn0 = str(s0.get("qualname") or s0.get("name") or "?")
-        verify_lines.append(
-            f'- micro_edit: `vibe_edit_and_ship(targeted_tests=true, edits=[{{"file": "{r0["path"]}", "symbol": "{qn0}", "sub": [["old", "new"]]}}])`'
-        )
-    sections.append("## 4. Next Turn Execution\n" + "\n".join(verify_lines))
+        sections.append("fast_test: [none matched]")
 
     out = "\n\n".join(sections)
     if compact:
         comp_out, comp_meta = vsp.compact_wire(out, min_savings=40)
         if comp_meta.get("saved_tokens", 0) >= 12:
             out = comp_out
-
-    raw_baseline = sum(int(r.get("chars", 0)) for r in code_recs[:6]) or len(out)
-    stats = vc.compute_savings(max(raw_baseline, len(out)), len(out))
-    footer = vc.format_savings_footer(stats, extra=mode_tag)
-    return out + "\n" + footer
+    return out
 
 
 def build_arg_parser() -> argparse.ArgumentParser:

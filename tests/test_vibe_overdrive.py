@@ -1268,8 +1268,15 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             delta_out, err2 = mod._handle_vibe_slice({"root": td, "targets": ["pipe.py::big_pipeline"]})
             self.assertFalse(err2)
             self.assertIn("DELTA FROM PREVIOUS SLICE", delta_out)
-            self.assertIn("+   26|     total += (n + 999) % 13", delta_out)
+            self.assertIn("+     total += (n + 999) % 13", delta_out)
             self.assertLess(len(delta_out), len(first_out) * 0.45)
+
+            # Opt-in numbered=True preserves explicit 1-indexed line prefixes
+            num_out, err_n = mod._handle_vibe_slice(
+                {"root": td, "targets": ["pipe.py::big_pipeline"], "numbered": True, "force_full": True}
+            )
+            self.assertFalse(err_n)
+            self.assertIn("26|     total += (n + 999) % 13", num_out)
 
             # raw_unredacted=True still returns 100% full verbatim body for editing!
             raw_out, err3 = mod._handle_vibe_slice(
@@ -1496,9 +1503,9 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
         import vibe_common as vc
         import vibe_mcp_schemas as vschemas
 
-        # 1. MCP wire schema must stay lean (< 2,000 tokens across all 6 tools combined)
+        # 1. MCP wire schema must stay ultra-lean (< 1,350 tokens across all 6 tools combined)
         wire = json.dumps(vschemas.TOOL_DEFINITIONS, ensure_ascii=False, separators=(",", ":"))
-        self.assertLess(vc.estimate_tokens(wire), 2000)
+        self.assertLess(vc.estimate_tokens(wire), 1350)
 
         repo_root = SCRIPTS_DIR.parent
         # 2. Default-capped (max_lines=160) skeleton+minify on visit_Call must strictly reduce tokens vs verbatim
@@ -1510,8 +1517,14 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
         s_skel, e2 = mod._handle_vibe_slice(
             {"root": str(repo_root), "targets": ["scripts/vibe_audit.py::_PythonAuditor.visit_Call"], "skeleton": True, "minify": True}
         )
-        self.assertFalse(e1 or e2)
+        mod._SESSION_SENT_HASHES.clear()
+        s_foc, e3 = mod._handle_vibe_slice(
+            {"root": str(repo_root), "targets": ["scripts/vibe_audit.py::_PythonAuditor.visit_Call?subprocess"]}
+        )
+        self.assertFalse(e1 or e2 or e3)
         self.assertLess(vc.estimate_tokens(s_skel), vc.estimate_tokens(s_verb))
+        self.assertIn("focus=subprocess", s_foc)
+        self.assertLess(vc.estimate_tokens(s_foc), int(vc.estimate_tokens(s_verb) * 0.35))
 
         # 3. Deterministic compact handoff must produce identical token counts across repeated runs
         bench_file = repo_root / "benchmarks" / "run_bench.py"

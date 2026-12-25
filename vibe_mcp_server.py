@@ -513,10 +513,12 @@ def _dedup_slice_blocks(
                 and _session_dedup_hit(full_key, span_sha, root_path)
             )
             if exact_hit or subsumed_hit:
-                saved = max(1, body_tok - 12)
+                saved = max(1, body_tok - 10)
                 dedup_saved += saved
-                stub = "{}\n[ALREADY IN SESSION CONTEXT (-{:,} tok); force_full=true]".format(
-                    hdr, saved
+                hdr_core = hdr[:-4] if hdr.endswith(" ===") else hdr
+                stub = "{} | ALREADY IN SESSION CONTEXT (-{:,} tok; force_full=true)] ===".format(
+                    hdr_core[:-1] if hdr_core.endswith("]") else hdr_core + " [",
+                    saved,
                 )
                 out_chunks.append(stub)
                 running_tok += vibe_common.estimate_tokens(stub)
@@ -573,21 +575,7 @@ def _dedup_slice_blocks(
         emitted_full_blocks += 1
 
     res = "\n\n".join(out_chunks)
-    if footer_lines:
-        if emitted_full_blocks == 0 and dedup_saved > 0 and delta_saved == 0 and spill_deferred == 0:
-            ft = "[vibe: dedup receipt | session_dedup=-{:,} tok]".format(dedup_saved)
-        else:
-            ft = footer_lines[0]
-            tags: List[str] = []
-            if dedup_saved > 0:
-                tags.append("session_dedup=-{:,} tok".format(dedup_saved))
-            if delta_saved > 0:
-                tags.append("delta_dedup=-{:,} tok".format(delta_saved))
-            if spill_deferred > 0:
-                tags.append("spill_guard_deferred={}".format(spill_deferred))
-            if tags and ft.endswith("]"):
-                ft = ft[:-1] + " | " + " | ".join(tags) + "]"
-        res = (res + "\n" + ft) if res else ft
+    # Omit `[vibe: ...]` telemetry vanity footers on MCP responses to avoid burning 25-35 LLM prompt tokens per call!
     return res
 
 
@@ -620,6 +608,7 @@ def _handle_vibe_slice(args: Dict[str, Any]) -> Tuple[str, bool]:
     minify = _as_bool(args.get("minify"), False)
     skeleton = _as_bool(args.get("skeleton"), False)
     signatures_only = _as_bool(args.get("signatures_only"), False)
+    numbered = _as_bool(args.get("numbered"), False)
     raw_unredacted = _as_bool(args.get("raw_unredacted"), False)
     force_full = _as_bool(args.get("force_full"), False)
     max_lines = _as_int(args.get("max_lines"), 160, min_val=10)
@@ -641,6 +630,8 @@ def _handle_vibe_slice(args: Dict[str, Any]) -> Tuple[str, bool]:
             argv.append("--skeleton")
         if signatures_only:
             argv.append("--signatures")
+        if numbered:
+            argv.append("--numbered")
         if raw_unredacted:
             argv.append("--raw-unredacted")
         argv.extend(targets)
@@ -654,11 +645,12 @@ def _handle_vibe_slice(args: Dict[str, Any]) -> Tuple[str, bool]:
         except OSError:
             root_resolved = None
             rkey = root
-        flags_sig = "{}{}{}{}{}{}".format(
+        flags_sig = "{}{}{}{}{}{}{}".format(
             int(with_imports),
             int(minify),
             int(skeleton),
             int(signatures_only),
+            int(numbered),
             int(raw_unredacted),
             max_lines,
         )
@@ -681,15 +673,51 @@ def _handle_vibe_slice(args: Dict[str, Any]) -> Tuple[str, bool]:
         )
 
     if search_queries:
-        per_q_budget = max(100, budget // len(search_queries))
-        for q in search_queries:
-            s_argv = [q, root, "--budget", str(per_q_budget)]
-            if defs_only:
-                s_argv.append("--defs")
-            rc, out_s, err_s = _run_engine("vibe_search", s_argv)
-            if rc != 0:
-                had_err = True
-            sections.append(_combine_output(out_s, err_s, "(no matches)"))
+        # Fast <2ms in-RAM AST definition locator when defs_only=True (-81% tokens vs verbose text grep!)
+        handled_fast_defs = False
+        if defs_only:
+            try:
+                vmap = _get_module("vibe_map")
+                rpath = Path(root).expanduser().resolve()
+                records = vmap.load_or_build_index(rpath)[0]
+                def_rows: List[str] = []
+                for q in search_queries:
+                    ql = q.lower()
+                    q_hits: List[str] = []
+                    for rec in records:
+                        rel_p = rec.get("path", "")
+                        for sym in rec.get("symbols", []):
+                            for cand in [sym] + list(sym.get("children", [])):
+                                nm = str(cand.get("name") or "")
+                                qn = str(cand.get("qualname") or nm)
+                                if ql == nm.lower() or ql == qn.lower() or ql in qn.lower():
+                                    sig = str(cand.get("signature") or nm)
+                                    if sig.startswith("("):
+                                        sig = qn + sig
+                                    q_hits.append(
+                                        "{}::{} [L{}-{}] {} {}".format(
+                                            rel_p, qn, cand.get("start", 1), cand.get("end", 1), cand.get("kind", "sym"), sig
+                                        )
+                                    )
+                    if q_hits:
+                        def_rows.extend(q_hits[:8])
+                if def_rows:
+                    sections.append("\n".join(def_rows))
+                    handled_fast_defs = True
+            except Exception:
+                handled_fast_defs = False
+
+        if not handled_fast_defs:
+            per_q_budget = max(100, budget // len(search_queries))
+            for q in search_queries:
+                s_argv = [q, root, "--budget", str(per_q_budget)]
+                if defs_only:
+                    s_argv.append("--defs")
+                rc, out_s, err_s = _run_engine("vibe_search", s_argv)
+                if rc != 0:
+                    had_err = True
+                clean_s = "\n".join(ln for ln in _combine_output(out_s, err_s, "(no matches)").splitlines() if not ln.startswith("[vibe:"))
+                sections.append(clean_s)
 
     return "\n\n".join(s for s in sections if s), had_err
 

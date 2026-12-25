@@ -594,6 +594,17 @@ def bench_tier3_fixtures_and_controls() -> Dict[str, Any]:
     sigs_out, _ = srv._handle_vibe_slice({"root": str(REPO_ROOT), "targets": ["vibe_mcp_server.py"], "signatures_only": True})
     sigs_tok = _tok(sigs_out)
 
+    # 1B. Intra-Function AST Branch Focus (`file::MonsterFn?query`) vs Full Function Slice on 288-line `visit_Call`
+    _reset_session_caches()
+    vc_full, _ = srv._handle_vibe_slice(
+        {"root": str(REPO_ROOT), "targets": ["scripts/vibe_audit.py::_PythonAuditor.visit_Call"], "raw_unredacted": True, "max_lines": 320}
+    )
+    _reset_session_caches()
+    vc_focus, _ = srv._handle_vibe_slice(
+        {"root": str(REPO_ROOT), "targets": ["scripts/vibe_audit.py::_PythonAuditor.visit_Call?subprocess"], "max_lines": 320}
+    )
+    assert "def visit_Call" in vc_focus and "subprocess" in vc_focus.lower()
+
     # 2. Multi-target Spill-Guard: report BOTH 1st-response budget cap AND complete multi-call total for all 4 symbols!
     targets_4 = [
         "vibe_mcp_server.py::_handle_vibe_orient",
@@ -690,6 +701,12 @@ def bench_tier3_fixtures_and_controls() -> Dict[str, Any]:
             "whole_file_tokens": whole_srv_tok,
             "signatures_only_tokens": sigs_tok,
             "reduction_pct": _reduction_pct(sigs_tok, whole_srv_tok),
+        },
+        "intra_function_ast_branch_focus": {
+            "target": "scripts/vibe_audit.py::_PythonAuditor.visit_Call?subprocess",
+            "full_288L_function_slice_tokens": _tok(vc_full),
+            "focused_branch_slice_tokens": _tok(vc_focus),
+            "reduction_vs_full_function_pct": _reduction_pct(_tok(vc_focus), _tok(vc_full)),
         },
         "spill_guard_budget_control": {
             "note": "First-response budget cap (deferral, not lossless 4-symbol compression).",
@@ -889,9 +906,13 @@ def main(argv: Optional[list[str]] = None) -> int:
     cf = t_fix["cross_flag_subsumption"]
     lt = t_fix["literal_heavy_180entry_fixture"]
     si = t_fix["signatures_inventory"]
+    fb = t_fix["intra_function_ast_branch_focus"]
     ca = t_fix["synthetic_connected_app_fixtures"]
     print("| Mechanism / Fixture | Baseline (Matched Scope) | Treatment | Effect / Accounting Note |")
     print("| :--- | ---: | ---: | :--- |")
+    print("| Intra-function AST branch focus (`visit_Call?subprocess` vs full 288L fn) | {:,} | {:,} | -{}% inside a giant function (keeps sig + matching AST branch) |".format(
+        fb["full_288L_function_slice_tokens"], fb["focused_branch_slice_tokens"], fb["reduction_vs_full_function_pct"]
+    ))
     print("| API scan: `vibe_slice(signatures_only=true)` vs whole server file | {:,} | {:,} | -{}% (API/signature overview task) |".format(
         si["whole_file_tokens"], si["signatures_only_tokens"], si["reduction_pct"]
     ))

@@ -46,7 +46,7 @@
     <text x="20" y="84" class="mono cyan"># VIBE AUTOPILOT: edit-ready slice [sha256=c7f07b3fb4bd] + caller ripples + fast_test</text>
   </g>
   <g class="line l3">
-    <text x="20" y="104" class="mono green">[o200k: 1,208 tok vs 1,977 4-step rg+reads (-38.9%) | -74.5% modeled 50k session ledger]</text>
+    <text x="20" y="104" class="mono green">[o200k: 708 tok vs 1,977 4-step rg+reads (-64.2%) | -75.1% to -77.2% session ledger]</text>
   </g>
 
   <!-- Step 2: VibeDSL & Symbol-Scoped Micro-Sub (-98.2% edit request tokens) -->
@@ -61,7 +61,7 @@
   <!-- Step 3: Post-Edit Incremental Delta Slice Dedup -->
   <g class="line l7">
     <text x="20" y="212" class="mono"><tspan class="prompt">$</tspan> <tspan class="cmd">vibe_slice(targets=["pipeline.py::transform_payload"])</tspan> <tspan class="muted"># re-read after 1-line edit</tspan></text>
-    <text x="20" y="234" class="mono purple">[DELTA FROM PREVIOUS SLICE: 229 vs 2,819 o200k tok (-91.9%): only +-2 changed hunk lines]</text>
+    <text x="20" y="234" class="mono purple">[DELTA FROM PREVIOUS SLICE: 167 vs 2,260 o200k tok (-92.6%) | Sym?focus: 310 vs 2,656 (-88.3%)]</text>
   </g>
 
   <!-- Step 4: 1-shot AST Answer Grounding & Corpus Census -->
@@ -70,12 +70,12 @@
   </g>
   <g class="line l10">
     <text x="20" y="290" class="mono cyan">1. compute_savings [cite: scripts/vibe_common.py:L379-L392]  pos_args=2..2 | callers: 4</text>
-    <text x="20" y="308" class="mono green">✓ 153 o200k tok vs 626 manual rg+callers (-75.6%) · 31/31 files improved · 48/48 tests PASS</text>
+    <text x="20" y="308" class="mono green">✓ 143 o200k tok vs 599 manual rg+callers (-76.1%) · 1,035-tok 6-tool schema · 48/48 tests PASS</text>
   </g>
 
   <!-- Step 5: Corpus Census & Repeat Receipts -->
   <g class="line l11">
-    <text x="20" y="342" class="mono amber">[31-File o200k Census]  Skeleton vs File: -79.0% median  ·  Repeat Receipt vs Slice: -97.2% median</text>
+    <text x="20" y="342" class="mono amber">[31-File o200k Census]  Verbatim: -82.0% · XRay Skeleton: -85.8% · Repeat Receipt: -97.3% median</text>
   </g>
 
   <!-- Footer -->

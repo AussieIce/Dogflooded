@@ -15,6 +15,7 @@ import hashlib
 import os
 import re
 import sys
+import textwrap
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -30,14 +31,24 @@ import vibe_map as vm  # noqa: E402
 _LINE_RANGE_RE = re.compile(r"^(.+?):(\d+)(?:-(\d+))?$")
 
 
+def _split_focus(sym_str: str) -> Tuple[str, List[str]]:
+    if "?" not in sym_str:
+        return sym_str.strip(), []
+    base, raw_f = sym_str.split("?", 1)
+    terms = [t.strip() for t in re.split(r"[,|+\s]+", raw_f.strip()) if t.strip()]
+    return base.strip(), terms
+
+
 def parse_target(spec: str) -> Dict[str, Any]:
-    """Parse a target specification into file/symbol/range components."""
+    """Parse a target specification into file/symbol/range/focus components."""
     spec = spec.strip()
     if spec.startswith("::"):
-        return {"mode": "global_symbol", "file": None, "symbol": spec[2:].strip()}
+        sym_clean, focus = _split_focus(spec[2:])
+        return {"mode": "global_symbol", "file": None, "symbol": sym_clean, "focus": focus}
     if "::" in spec:
         file_part, sym_part = spec.split("::", 1)
-        return {"mode": "file_symbol", "file": file_part.strip(), "symbol": sym_part.strip()}
+        sym_clean, focus = _split_focus(sym_part)
+        return {"mode": "file_symbol", "file": file_part.strip(), "symbol": sym_clean, "focus": focus}
     m = _LINE_RANGE_RE.match(spec)
     if m:
         file_part = m.group(1).strip()
@@ -47,8 +58,8 @@ def parse_target(spec: str) -> Dict[str, Any]:
             end = int(m.group(3)) if m.group(3) else start
             if end < start:
                 start, end = end, start
-            return {"mode": "line_range", "file": file_part, "start": start, "end": end}
-    return {"mode": "file", "file": spec}
+            return {"mode": "line_range", "file": file_part, "start": start, "end": end, "focus": []}
+    return {"mode": "file", "file": spec, "focus": []}
 
 
 def resolve_file_path(file_str: str, root: Path) -> Optional[Path]:
@@ -782,6 +793,209 @@ def _render_signatures_block(
     return "\n".join(body)
 
 
+def _ast_xray_python_lines(
+    src_lines: List[str],
+    st_1idx: int,
+    en_1idx: int,
+    rel_path: str = "",
+    minify_strings: bool = False,
+) -> Optional[List[str]]:
+    """Deep AST structural logic skeleton for Python functions/classes (preserves BPE newline+indent merges!)."""
+    chunk = src_lines[max(0, st_1idx - 1) : min(len(src_lines), en_1idx)]
+    if not chunk:
+        return []
+    ded_block = textwrap.dedent("\n".join(chunk))
+    ded = ded_block.splitlines()
+    try:
+        tree = ast.parse(ded_block)
+    except SyntaxError:
+        return None
+
+    fold_spans: List[Tuple[int, int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.body:
+            first = node.body[0]
+            if (
+                isinstance(first, ast.Expr)
+                and isinstance(getattr(first, "value", None), ast.Constant)
+                and isinstance(first.value.value, str)
+            ):
+                fold_spans.append((first.lineno, getattr(first, "end_lineno", first.lineno), ""))
+        if isinstance(node, (ast.Dict, ast.List, ast.Set, ast.Tuple, ast.Constant)):
+            ns, ne = getattr(node, "lineno", 0), getattr(node, "end_lineno", 0)
+            if ne - ns >= 4:
+                fold_spans.append((ns + 1, ne - 1, "literal"))
+        if isinstance(node, ast.Call):
+            ns, ne = getattr(node, "lineno", 0), getattr(node, "end_lineno", 0)
+            if ne - ns >= 5:
+                has_def = any(
+                    isinstance(ch, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                    for ch in ast.walk(node)
+                )
+                if not has_def:
+                    fold_spans.append((ns + 1, ne - 1, "args"))
+
+    skip_lines: Set[int] = set()
+    replace_line: Dict[int, str] = {}
+    for s_l, e_l, kind in sorted(fold_spans, key=lambda x: (x[0], -(x[1] - x[0]))):
+        if s_l < 1 or e_l < s_l or any(k in skip_lines for k in range(s_l, e_l + 1)):
+            continue
+        if not kind:
+            for k in range(s_l, e_l + 1):
+                skip_lines.add(k)
+        else:
+            ind = ded[s_l - 1][: len(ded[s_l - 1]) - len(ded[s_l - 1].lstrip(" "))]
+            abs_s, abs_e = st_1idx + s_l - 1, st_1idx + e_l - 1
+            lbl = "literal lines" if kind == "literal" else "call arg lines"
+            replace_line[s_l] = "{}# ... [{} {} L{}-{} folded]".format(
+                ind, e_l - s_l + 1, lbl, abs_s, abs_e
+            )
+            for k in range(s_l + 1, e_l + 1):
+                skip_lines.add(k)
+
+    out: List[str] = []
+    for idx, ln in enumerate(ded, start=1):
+        if idx in skip_lines:
+            continue
+        if idx in replace_line:
+            out.append(replace_line[idx])
+            continue
+        s = ln.strip()
+        if not s or (
+            s.startswith("#")
+            and not s.startswith("#!")
+            and not _HASH_PRAGMA_RE.match(s)
+            and not _CRITICAL_COMMENT_RE.search(s)
+        ):
+            continue
+        line_out = ln.rstrip()
+        if minify_strings:
+            line_out = re.sub(
+                r'(["\'])(?:\\.|(?!\1).){68,}\1',
+                lambda m: m.group(1) + m.group(0)[1:24] + "...[str]" + m.group(1),
+                line_out,
+            )
+        out.append(line_out)
+    return out
+
+
+def _intra_function_focus_lines(
+    fpath: Path,
+    src_lines: List[str],
+    st_1idx: int,
+    en_1idx: int,
+    focus_terms: List[str],
+) -> List[str]:
+    """Extract signature + only AST branches/blocks matching focus_terms + return statements inside large functions."""
+    chunk = src_lines[max(0, st_1idx - 1) : min(len(src_lines), en_1idx)]
+    if not chunk or not focus_terms:
+        return chunk
+    q_low = [q.lower() for q in focus_terms if q]
+    lang = vc.detect_language(fpath)
+
+    if lang == "python":
+        ded_block = textwrap.dedent("\n".join(chunk))
+        ded = ded_block.splitlines()
+        try:
+            tree = ast.parse(ded_block)
+            if tree.body and isinstance(tree.body[0], (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                fn = tree.body[0]
+                first_ln = fn.body[0].lineno if fn.body else len(ded) + 1
+                keep: Set[int] = set(range(1, first_ln))
+
+                def _walk_stmts(stmts: List[ast.stmt], depth: int = 0) -> None:
+                    for idx_s, stmt in enumerate(stmts):
+                        if (
+                            depth == 0
+                            and idx_s == 0
+                            and isinstance(stmt, ast.Expr)
+                            and isinstance(getattr(stmt, "value", None), ast.Constant)
+                            and isinstance(stmt.value.value, str)
+                        ):
+                            continue
+                        s_l, e_l = stmt.lineno, getattr(stmt, "end_lineno", stmt.lineno)
+                        stmt_txt = "\n".join(ded[s_l - 1 : e_l]).lower()
+                        is_hit = any(q in stmt_txt for q in q_low)
+                        if isinstance(stmt, ast.Return) and depth == 0:
+                            for k in range(s_l, e_l + 1):
+                                keep.add(k)
+                        elif is_hit:
+                            child_lists = [
+                                getattr(stmt, attr, [])
+                                for attr in ("body", "orelse", "finalbody")
+                                if isinstance(getattr(stmt, attr, None), list)
+                            ]
+                            if (e_l - s_l > 28) and any(child_lists):
+                                keep.add(s_l)
+                                for cl in child_lists:
+                                    _walk_stmts([c for c in cl if isinstance(c, ast.stmt)], depth + 1)
+                                if isinstance(stmt, ast.Try):
+                                    for h in stmt.handlers:
+                                        keep.add(h.lineno)
+                                        _walk_stmts(h.body, depth + 1)
+                            else:
+                                for k in range(s_l, e_l + 1):
+                                    keep.add(k)
+                        elif (
+                            depth == 0
+                            and (e_l - s_l <= 1)
+                            and s_l <= first_ln + 7
+                            and isinstance(stmt, (ast.Assign, ast.AnnAssign))
+                        ):
+                            keep.add(s_l)
+
+                _walk_stmts(fn.body)
+                out_py: List[str] = []
+                omitted = 0
+                om_start = 0
+                for idx, ln in enumerate(ded, start=1):
+                    if idx in keep:
+                        if omitted > 0:
+                            ind = ln[: len(ln) - len(ln.lstrip(" "))]
+                            out_py.append(
+                                "{}# ... [{}L L{}-{} unrelated branches folded]".format(
+                                    ind, omitted, st_1idx + om_start - 1, st_1idx + idx - 2
+                                )
+                            )
+                            omitted = 0
+                        if ln.strip() and not ln.lstrip().startswith("#"):
+                            out_py.append(ln.rstrip())
+                    else:
+                        if omitted == 0:
+                            om_start = idx
+                        omitted += 1
+                if omitted > 0:
+                    out_py.append("    # ... [{}L L{}-{} folded]".format(omitted, st_1idx + om_start - 1, en_1idx))
+                return out_py
+        except SyntaxError:
+            pass
+
+    # Polyglot statement/window pruner (TS/JS/Go/Rust/Java/C#/Ruby/PHP)
+    cpfx = "#" if lang in _HASH_COMMENT_LANGS else "//"
+    ded = textwrap.dedent("\n".join(chunk)).splitlines()
+    keep_g: Set[int] = {1, len(ded)}
+    for idx, ln in enumerate(ded, start=1):
+        low = ln.lower()
+        if idx <= 3 or "return " in low or any(q in low for q in q_low):
+            for k in range(max(1, idx - 2), min(len(ded), idx + 3) + 1):
+                keep_g.add(k)
+    out_g: List[str] = []
+    omitted = 0
+    om_start = 0
+    for idx, ln in enumerate(ded, start=1):
+        if idx in keep_g:
+            if omitted > 0:
+                out_g.append("  {} ... [{}L L{}-{} folded]".format(cpfx, omitted, st_1idx + om_start - 1, st_1idx + idx - 2))
+                omitted = 0
+            if ln.strip():
+                out_g.append(ln.rstrip())
+        else:
+            if omitted == 0:
+                om_start = idx
+            omitted += 1
+    return out_g
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="vibe_slice.py",
@@ -810,6 +1024,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--signatures",
         action="store_true",
         help="Emit compact AST typed signatures, line ranges, and 1-line docstrings without function bodies",
+    )
+    p.add_argument(
+        "--numbered",
+        action="store_true",
+        help="Include per-line `1255| ` prefixes on symbol slices (default: off on AST symbols to save ~26%% BPE tokens)",
     )
     p.add_argument(
         "--raw-unredacted",
@@ -881,6 +1100,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     def _prepare_pairs(fpath: Path, text: str, lines: List[str], pairs: List[Tuple[int, str]], rel: str = "") -> List[Tuple[int, str]]:
         return _minify_only(fpath, text, lines, _fold_only(fpath, text, lines, pairs, rel=rel))
 
+    def _elide_plain_lines(src_lns: List[str], limit_lines: int, c_pfx: str = "#") -> List[str]:
+        if len(src_lns) <= limit_lines:
+            return src_lns
+        head_n = max(10, int(limit_lines * 0.72))
+        tail_n = max(5, limit_lines - head_n - 1)
+        omitted = len(src_lns) - head_n - tail_n
+        return (
+            src_lns[:head_n]
+            + ["    {} ... ({} lines omitted; pass --max-lines {} to expand) ...".format(c_pfx, omitted, len(src_lns))]
+            + src_lns[-tail_n:]
+        )
+
     def _render_slice_body(
         fpath: Path,
         text: str,
@@ -888,14 +1119,63 @@ def main(argv: Optional[List[str]] = None) -> int:
         raw_pairs: List[Tuple[int, str]],
         limit_lines: int,
         rel: str = "",
+        use_numbered: bool = True,
+        sym_span: Optional[Tuple[int, int]] = None,
+        focus_terms: Optional[List[str]] = None,
     ) -> List[str]:
-        """Render numbered slice lines with same-window elision and a BPE never-inflate guard."""
+        """Render slice lines with optional BPE-native un-numbered mode, Deep AST X-Ray skeleton & Intra-Fn Focus."""
         if not raw_pairs:
             return []
-        # 1. Fold large literals first so literal-heavy functions that fit after folding are not elided.
+        lang = vc.detect_language(fpath)
+        cpfx = "#" if lang in _HASH_COMMENT_LANGS else "//"
+
+        # 0. Intra-Function AST Branch Focus (`file::Symbol?focus`) for monster functions!
+        if focus_terms and sym_span is not None and (sym_span[1] - sym_span[0] >= 18):
+            foc_lns = _intra_function_focus_lines(fpath, lines, sym_span[0], sym_span[1], focus_terms)
+            return _elide_plain_lines(foc_lns, limit_lines, c_pfx=cpfx)
+
+        # 1. BPE-Native Un-Numbered Mode (default for AST symbol slices: saves ~26% o200k_base tokens & is copy-paste ready!)
+        if not use_numbered:
+            verb_plain = _elide_plain_lines([t for _, t in raw_pairs], limit_lines, c_pfx=cpfx)
+            if not args.skeleton and not args.minify:
+                return verb_plain
+
+            # Deep AST X-Ray Skeleton on Python (with same-window elision when raw span exceeds limit_lines)
+            if args.skeleton and lang == "python" and sym_span is not None:
+                xr = _ast_xray_python_lines(lines, sym_span[0], sym_span[1], rel_path=rel, minify_strings=args.minify)
+                if xr is not None:
+                    cand_plain = _elide_plain_lines(xr, limit_lines, c_pfx="#")
+                    if vc.estimate_tokens("\n".join(cand_plain)) < vc.estimate_tokens("\n".join(verb_plain)):
+                        return cand_plain
+
+            folded = _fold_only(fpath, text, lines, raw_pairs, rel=rel)
+            if len(folded) <= limit_lines:
+                kept = _minify_only(fpath, text, lines, folded) if args.minify else folded
+                cand_plain = [lines[ln - 1].rstrip() if (args.minify and 1 <= ln <= len(lines) and "folded" not in t and '"""..."""' not in t) else t for ln, t in kept]
+            else:
+                head_n = max(10, int(limit_lines * 0.72))
+                tail_n = max(5, limit_lines - head_n - 1)
+                omitted = len(folded) - head_n - tail_n
+                hp = _minify_only(fpath, text, lines, folded[:head_n])
+                tp = _minify_only(fpath, text, lines, folded[-tail_n:])
+                h_lns = [lines[ln - 1].rstrip() if (1 <= ln <= len(lines) and "folded" not in t and '"""..."""' not in t) else t for ln, t in hp]
+                t_lns = [lines[ln - 1].rstrip() if (1 <= ln <= len(lines) and "folded" not in t and '"""..."""' not in t) else t for ln, t in tp]
+                cand_plain = (
+                    h_lns
+                    + ["    {} ... ({} lines omitted; pass --max-lines {} to expand) ...".format(cpfx, omitted, len(folded))]
+                    + t_lns
+                )
+            if args.minify:
+                cand_plain = [
+                    re.sub(r'(["\'])(?:\\.|(?!\1).){68,}\1', lambda m: m.group(1) + m.group(0)[1:24] + "...[str]" + m.group(1), l)
+                    for l in cand_plain
+                ]
+            if vc.estimate_tokens("\n".join(cand_plain)) >= vc.estimate_tokens("\n".join(verb_plain)):
+                return verb_plain
+            return cand_plain
+
+        # 2. Numbered Mode (`--numbered` or `file:start-end` line-range slices)
         folded = _fold_only(fpath, text, lines, raw_pairs, rel=rel)
-        # 2. Apply middle-elision BEFORE minify so capped slices compare the exact same source span
-        #    (fixes default-capped minify packing extra middle code lines and exceeding verbatim BPE tokens).
         if len(folded) <= limit_lines:
             cand_lines = _format_numbered(
                 _minify_only(fpath, text, lines, folded),
@@ -915,7 +1195,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                 + [" " * width + "| ... ({} lines omitted; pass --max-lines {} to expand) ...".format(omitted, len(folded))]
                 + _format_numbered(tail_p, tail_n + 2, mark_gaps=False, compact=args.minify)
             )
-        # 3. Never-inflate BPE guard: if skeleton/minify ever costs >= verbatim on the same window, keep verbatim.
         if args.minify or args.skeleton:
             verb_lines = _format_numbered(raw_pairs, limit_lines, mark_gaps=False, compact=False)
             if vc.estimate_tokens("\n".join(cand_lines)) >= vc.estimate_tokens("\n".join(verb_lines)):
@@ -971,12 +1250,30 @@ def main(argv: Optional[List[str]] = None) -> int:
                         )
                     )
                 else:
-                    s = max(1, active_sym["start"] - pad)
-                    e = min(len(lines), active_sym["end"] + pad)
+                    sym_pad = pad if args.numbered else 0
+                    s = max(1, active_sym["start"] - sym_pad)
+                    e = min(len(lines), active_sym["end"] + sym_pad)
                     raw_p = vc.safe_slice_lines(lines, s, e)
                     sha12 = _span_sha12(lines, active_sym["start"], active_sym["end"])
-                    hdr = "=== {}::{} [L{}-{} | sha256={}] ===".format(rel, active_sym["qualname"], active_sym["start"], active_sym["end"], sha12)
-                    out_blocks.append("\n".join([hdr] + _render_slice_body(fpath, text, lines, raw_p, max_lines, rel=rel)))
+                    foc = parsed.get("focus") or []
+                    foc_tag = " | focus={}".format(",".join(foc)) if foc else ""
+                    hdr = "=== {}::{} [L{}-{} | sha256={}{}] ===".format(rel, active_sym["qualname"], active_sym["start"], active_sym["end"], sha12, foc_tag)
+                    out_blocks.append(
+                        "\n".join(
+                            [hdr]
+                            + _render_slice_body(
+                                fpath,
+                                text,
+                                lines,
+                                raw_p,
+                                max_lines,
+                                rel=rel,
+                                use_numbered=args.numbered,
+                                sym_span=(int(active_sym["start"]), int(active_sym["end"])),
+                                focus_terms=foc,
+                            )
+                        )
+                    )
             if len(hits) > 3:
                 others = ", ".join(
                     "{}::{}[L{}]".format(vc.rel_posix(p, root_dir), s["qualname"], s["start"])
@@ -1053,12 +1350,30 @@ def main(argv: Optional[List[str]] = None) -> int:
                     )
             else:
                 for sym in matches[:3]:
-                    s = max(1, sym["start"] - pad)
-                    e = min(len(lines), sym["end"] + pad)
+                    sym_pad = pad if args.numbered else 0
+                    s = max(1, sym["start"] - sym_pad)
+                    e = min(len(lines), sym["end"] + sym_pad)
                     raw_p = vc.safe_slice_lines(lines, s, e)
                     sha12 = _span_sha12(lines, sym["start"], sym["end"])
-                    hdr = "=== {}::{} [L{}-{} | sha256={}] ===".format(rel, sym["qualname"], sym["start"], sym["end"], sha12)
-                    out_blocks.append("\n".join([hdr] + _render_slice_body(fpath, text, lines, raw_p, max_lines, rel=rel)))
+                    foc = parsed.get("focus") or []
+                    foc_tag = " | focus={}".format(",".join(foc)) if foc else ""
+                    hdr = "=== {}::{} [L{}-{} | sha256={}{}] ===".format(rel, sym["qualname"], sym["start"], sym["end"], sha12, foc_tag)
+                    out_blocks.append(
+                        "\n".join(
+                            [hdr]
+                            + _render_slice_body(
+                                fpath,
+                                text,
+                                lines,
+                                raw_p,
+                                max_lines,
+                                rel=rel,
+                                use_numbered=args.numbered,
+                                sym_span=(int(sym["start"]), int(sym["end"])),
+                                focus_terms=foc,
+                            )
+                        )
+                    )
 
         else:
             if args.signatures:

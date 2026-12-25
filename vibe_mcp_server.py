@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import copy
+import difflib
 import hashlib
 import importlib
 import io
@@ -28,7 +29,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Dict, List, Optional, Set, Tuple
 
 SERVER_NAME = "dogflooded"
-SERVER_VERSION = "1.7.0"
+SERVER_VERSION = "1.8.0"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_PROTOCOL_VERSIONS: Tuple[str, ...] = ("2024-11-05", "2025-03-26", "2025-06-18")
 
@@ -226,14 +227,25 @@ def _handle_vibe_orient(args: Dict[str, Any]) -> Tuple[str, bool]:
     include_hotspots = _as_bool(args.get("include_hotspots"), False)
     include_cycles = _as_bool(args.get("include_cycles"), True)
     include_audit = _as_bool(args.get("include_audit"), True)
+    autopilot = _as_bool(args.get("autopilot"), False)
+    compact_wire = _as_bool(args.get("compact_wire"), True)
     budget = _as_int(args.get("budget"), 1800, min_val=200)
     force_full = _as_bool(args.get("force_full"), False)
+
+    if autopilot:
+        if not query:
+            return "Error: vibe_orient(autopilot=true) requires a task or symbol in 'query'.", True
+        ap_argv = [query, path, "--budget", str(budget)]
+        if not compact_wire:
+            ap_argv.append("--no-compact")
+        rc, out_s, err_s = _run_engine("vibe_autopilot", ap_argv)
+        return _combine_output(out_s, err_s, "(no autopilot output)"), rc != 0
 
     target_p = Path(path).expanduser().resolve()
     orient_ckey: Optional[Tuple[str, str]] = None
     orient_fp = ""
     args_sig = json.dumps(
-        [query, trace_symbol, depth, include_map, include_hotspots, include_cycles, include_audit, budget],
+        [query, trace_symbol, depth, include_map, include_hotspots, include_cycles, include_audit, compact_wire, budget],
         separators=(",", ":"),
     )
     if target_p.exists():
@@ -256,7 +268,6 @@ def _handle_vibe_orient(args: Dict[str, Any]) -> Tuple[str, bool]:
                 _record_session_dedup(okey, c_sha)
             return cached[1]
 
-    # Fast single-engine direct paths
     if query and not any((trace_symbol, include_map, include_hotspots, include_cycles, include_audit)):
         rc, out_s, err_s = _run_engine("vibe_context", [query, path, "--budget", str(budget)])
         res = (_combine_output(out_s, err_s, "(empty context)"), rc != 0)
@@ -285,6 +296,15 @@ def _handle_vibe_orient(args: Dict[str, Any]) -> Tuple[str, bool]:
 
         rc, out_s, err_s = _run_engine("vibe_batch", [path, "--budget", str(budget), "--pipe"] + pipe)
         res = (_combine_output(out_s, err_s, "(no orientation output)"), rc != 0)
+
+    if compact_wire and not res[1]:
+        try:
+            vsp = _get_module("vibe_split")
+            comp_txt, comp_meta = vsp.compact_wire(res[0], min_savings=45)
+            if comp_meta.get("saved_tokens", 0) >= 12:
+                res = (comp_txt, False)
+        except Exception:
+            pass
 
     if orient_ckey is not None and orient_fp and not res[1]:
         if len(_HOT_ORIENT_CACHE) > 32:
@@ -329,6 +349,7 @@ def _sync_session_epoch(root_path: Optional[Path]) -> None:
         if prev is not None and prev != mt:
             _SESSION_SENT_HASHES.clear()
             _SESSION_SENT_TS.clear()
+            _SESSION_SENT_TEXTS.clear()
         _SESSION_EPOCH_MTIMES[rkey] = mt
     except OSError:
         return
@@ -347,12 +368,20 @@ def _session_dedup_hit(key: str, sha: str, root_path: Optional[Path] = None) -> 
     return True
 
 
-def _record_session_dedup(key: str, sha: str) -> None:
+_SESSION_SENT_TEXTS: Dict[str, Tuple[str, str]] = {}
+
+
+def _record_session_dedup(key: str, sha: str, body_text: Optional[str] = None) -> None:
     if len(_SESSION_SENT_HASHES) > 4096:
         _SESSION_SENT_HASHES.clear()
         _SESSION_SENT_TS.clear()
+        _SESSION_SENT_TEXTS.clear()
     _SESSION_SENT_HASHES[key] = sha
     _SESSION_SENT_TS[key] = time.monotonic()
+    if body_text is not None:
+        if len(_SESSION_SENT_TEXTS) > 512:
+            _SESSION_SENT_TEXTS.clear()
+        _SESSION_SENT_TEXTS[key] = (sha, body_text)
 
 
 def _extract_hdr_sha12(hdr: str) -> str:
@@ -363,6 +392,50 @@ def _extract_hdr_sha12(hdr: str) -> str:
     return cand if len(cand) == 12 else ""
 
 
+def _build_slice_delta_receipt(
+    hdr: str,
+    old_sha: str,
+    new_sha: str,
+    old_body: str,
+    new_body: str,
+    context_lines: int = 2,
+) -> Optional[Tuple[str, int]]:
+    """Build a surgical unified hunk delta when a previously sliced symbol changed by <45%."""
+    old_lines = old_body.splitlines()
+    new_lines = new_body.splitlines()
+    if len(new_lines) < 12 or old_lines == new_lines:
+        return None
+    sm = difflib.SequenceMatcher(a=old_lines, b=new_lines, autojunk=False)
+    hunks: List[str] = []
+    for group in sm.get_grouped_opcodes(n=context_lines):
+        g_lines: List[str] = []
+        for tag, i1, i2, j1, j2 in group:
+            if tag == "equal":
+                for ln in new_lines[j1:j2]:
+                    g_lines.append("  " + ln)
+            else:
+                if tag in ("replace", "delete"):
+                    for ln in old_lines[i1:i2]:
+                        g_lines.append("- " + ln)
+                if tag in ("replace", "insert"):
+                    for ln in new_lines[j1:j2]:
+                        g_lines.append("+ " + ln)
+        if g_lines:
+            hunks.append("\n".join(g_lines))
+    if not hunks:
+        return None
+    delta_body = "\n  ...\n".join(hunks)
+    full_tok = vibe_common.estimate_tokens(new_body)
+    delta_tok = vibe_common.estimate_tokens(delta_body) + 18
+    saved = full_tok - delta_tok
+    if saved < 40 or delta_tok > int(full_tok * 0.48):
+        return None
+    stub = "{}\n[DELTA FROM PREVIOUS SLICE {} -> {} (-{:,} tok); pass raw_unredacted=true or force_full=true for full body]\n{}".format(
+        hdr, old_sha, new_sha, saved, delta_body
+    )
+    return stub, saved
+
+
 def _dedup_slice_blocks(
     root_key: str,
     flags_sig: str,
@@ -371,8 +444,9 @@ def _dedup_slice_blocks(
     root_path: Optional[Path] = None,
     is_full_mode: bool = False,
     max_total_tokens: int = 0,
+    allow_delta: bool = False,
 ) -> str:
-    """Session SHA-256 dedup (exact + full->subset subsumption) and MCP spill-guard budgeting."""
+    """Session SHA-256 dedup (exact + subsumption + post-edit delta) and MCP spill-guard budgeting."""
     lines = text.splitlines()
     if not lines:
         return text
@@ -396,6 +470,7 @@ def _dedup_slice_blocks(
 
     out_chunks: List[str] = []
     dedup_saved = 0
+    delta_saved = 0
     spill_deferred = 0
     running_tok = 0
     emitted_full_blocks = 0
@@ -436,6 +511,25 @@ def _dedup_slice_blocks(
                 running_tok += vibe_common.estimate_tokens(stub)
                 continue
 
+            # Post-edit Incremental Delta Dedup when only a small hunk changed since last slice!
+            if allow_delta and dkey in _SESSION_SENT_TEXTS:
+                prev_sha, prev_body = _SESSION_SENT_TEXTS[dkey]
+                ts_prev = _SESSION_SENT_TS.get(dkey)
+                ttl = _session_dedup_ttl()
+                if prev_sha != body_sha and (ts_prev is None or ttl <= 0.0 or (time.monotonic() - ts_prev) <= ttl):
+                    delta_res = _build_slice_delta_receipt(
+                        hdr, span_sha or prev_sha, span_sha or body_sha, prev_body, body_str
+                    )
+                    if delta_res is not None:
+                        delta_stub, d_saved = delta_res
+                        delta_saved += d_saved
+                        _record_session_dedup(dkey, body_sha, body_text=body_str)
+                        if is_full_mode and span_sha and "lines omitted; pass --max-lines" not in body_str:
+                            _record_session_dedup(full_key, span_sha)
+                        out_chunks.append(delta_stub)
+                        running_tok += vibe_common.estimate_tokens(delta_stub)
+                        continue
+
         full_chunk = "\n".join([hdr, body_str])
         chunk_tok = vibe_common.estimate_tokens(full_chunk)
         if (
@@ -455,7 +549,7 @@ def _dedup_slice_blocks(
             continue
 
         if body_tok >= 45:
-            _record_session_dedup(dkey, body_sha)
+            _record_session_dedup(dkey, body_sha, body_text=body_str)
             if (
                 is_full_mode
                 and span_sha
@@ -473,6 +567,8 @@ def _dedup_slice_blocks(
         tags: List[str] = []
         if dedup_saved > 0:
             tags.append("session_dedup=-{:,} tok".format(dedup_saved))
+        if delta_saved > 0:
+            tags.append("delta_dedup=-{:,} tok".format(delta_saved))
         if spill_deferred > 0:
             tags.append("spill_guard_deferred={}".format(spill_deferred))
         if tags and ft.endswith("]"):
@@ -556,6 +652,7 @@ def _handle_vibe_slice(args: Dict[str, Any]) -> Tuple[str, bool]:
         spill_budget = 0
         if len(targets) > 1 and not force_full:
             spill_budget = _as_int(args.get("budget"), 2200, min_val=200) if ("budget" in args and args.get("budget") is not None) else 2200
+        allow_delta = (not raw_unredacted) and (not signatures_only)
         sections.append(
             _dedup_slice_blocks(
                 rkey,
@@ -565,6 +662,7 @@ def _handle_vibe_slice(args: Dict[str, Any]) -> Tuple[str, bool]:
                 root_path=root_resolved,
                 is_full_mode=is_full_mode,
                 max_total_tokens=spill_budget,
+                allow_delta=allow_delta,
             )
         )
 
@@ -590,8 +688,8 @@ def _handle_vibe_edit_and_ship(args: Dict[str, Any]) -> Tuple[str, bool]:
     dry_run = _as_bool(args.get("dry_run"), False)
     rollback_on_block = _as_bool(args.get("rollback_on_block"), True)
     fast = _as_bool(args.get("fast"), True)
+    targeted_tests = _as_bool(args.get("targeted_tests"), False)
     no_ship = _as_bool(args.get("no_ship"), False)
-
     modes = sum(1 for flag in (undo_apply, edits is not None, codemod is not None) if flag)
     if modes == 0:
         return "Error: provide one of 'edits', 'codemod', or 'undo_apply=true'.", True
@@ -621,9 +719,10 @@ def _handle_vibe_edit_and_ship(args: Dict[str, Any]) -> Tuple[str, bool]:
                 argv.append("--no-ship")
             if fast:
                 argv.append("--fast")
+            if targeted_tests:
+                argv.append("--targeted-tests")
             if rollback_on_block:
                 argv.append("--rollback-on-block")
-
             rc, out_s, err_s = _run_engine("vibe_apply", argv)
             if not dry_run:
                 _invalidate_repo_caches(path)
@@ -945,15 +1044,28 @@ def _handle_vibe_ship(args: Dict[str, Any]) -> Tuple[str, bool]:
         rc, out_s, err_s = _run_engine("vibe_state", ["handoff", path, "--price-in", "{:.4f}".format(price_in)])
         return _combine_output(out_s, err_s, "(empty handoff)"), rc != 0
 
+    if action == "autopilot":
+        if not query:
+            return "Error: autopilot requires a task description or symbol in 'query'.", True
+        rc, out_s, err_s = _run_engine("vibe_autopilot", [query, path, "--budget", "1200"])
+        return _combine_output(out_s, err_s, "(no autopilot output)"), rc != 0
+
+    if action == "dsl":
+        if not query:
+            return "Error: dsl requires a VibeDSL script in 'query'.", True
+        rc, out_s, err_s = _run_engine("vibe_dsl", [query, path])
+        _invalidate_repo_caches(path)
+        return _combine_output(out_s, err_s, "(dsl complete)"), rc != 0
+
     if action == "compact":
         cleared = len(_SESSION_SENT_HASHES)
         _SESSION_SENT_HASHES.clear()
         _SESSION_SENT_TS.clear()
+        _SESSION_SENT_TEXTS.clear()
         rc, out_s, err_s = _run_engine("vibe_state", ["handoff", path, "--price-in", "{:.4f}".format(price_in)])
         body = _combine_output(out_s, err_s, "(empty handoff)")
         footer = "\n[compact: flushed {} session-dedup hash(es); ready for /compact]".format(cleared)
         return body + footer, rc != 0
-
     if action == "split_shard":
         rc, out_s, err_s = _run_engine("vibe_split", ["shard", path])
         return _combine_output(out_s, err_s, "(no shards)"), rc != 0

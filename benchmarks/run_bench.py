@@ -345,6 +345,72 @@ def bench_carbon_v17() -> Dict[str, Any]:
     }
 
 
+def bench_infinite_carbon_v18() -> Dict[str, Any]:
+    """Benchmark v1.8.0 Infinite-Carbon upgrades: 1-Turn Autopilot, symbol+sub, post-edit delta dedup & VibeDSL."""
+    # 1. 4-turn pre-edit investigation vs 1-turn Autopilot on a realistic 50,000-token active conversation
+    active_chat_history_tok = 50_000
+    f_apply = (REPO_ROOT / "scripts" / "vibe_apply.py").read_text(encoding="utf-8")
+    f_ground = (REPO_ROOT / "scripts" / "vibe_ground.py").read_text(encoding="utf-8")
+    f_tests = (REPO_ROOT / "tests" / "test_vibe_overdrive.py").read_text(encoding="utf-8")
+    raw_multi_file_tok = vc.estimate_tokens(f_apply) + vc.estimate_tokens(f_ground) + vc.estimate_tokens(f_tests)
+
+    ap_out, _ = srv._handle_vibe_orient(
+        {"path": str(REPO_ROOT), "query": "check_signature_drift", "autopilot": True, "budget": 1100}
+    )
+    ap_tok = vc.estimate_tokens(ap_out)
+    # 4 separate investigative tool turns re-send the 50k conversation history 4 times vs 1 time with Autopilot
+    four_turn_billed_tok = (4 * active_chat_history_tok) + 3_200
+    one_turn_autopilot_billed_tok = (1 * active_chat_history_tok) + ap_tok
+
+    # 2. Surgical 1-line edit inside a 140-line function: full `symbol` replace vs `symbol + sub` OUTPUT tokens
+    fn_lines = ["def transform_payload(items: list[dict], scale: int = 2) -> list[int]:"]
+    for i in range(138):
+        fn_lines.append(f"    step_{i} = (len(items) + {i}) * scale")
+    fn_lines.append("    return [step_0]")
+    fn_src = "\n".join(fn_lines)
+    full_sym_edit_json = json.dumps(
+        {
+            "file": "pipeline.py",
+            "symbol": "transform_payload",
+            "expect_sha256": "a1b2c3d4e5f6",
+            "replace": fn_src.replace("scale: int = 2", "scale: int = 4"),
+        }
+    )
+    micro_sub_edit_json = json.dumps(
+        {
+            "file": "pipeline.py",
+            "symbol": "transform_payload",
+            "expect_sha256": "a1b2c3d4e5f6",
+            "sub": [["scale: int = 2", "scale: int = 4"]],
+        }
+    )
+    vibe_dsl_edit = '@sub pipeline.py::transform_payload "scale: int = 2" -> "scale: int = 4" sha=a1b2c3d4e5f6'
+
+    # 3. Post-edit re-slice of a 140-line function after a 1-line edit: full slice vs Delta Slice Dedup
+    with tempfile.TemporaryDirectory() as td:
+        p = Path(td) / "pipeline.py"
+        p.write_text(fn_src + "\n", encoding="utf-8")
+        srv._SESSION_SENT_HASHES.clear()
+        srv._SESSION_SENT_TS.clear()
+        srv._SESSION_SENT_TEXTS.clear()
+        first_slice, _ = srv._handle_vibe_slice({"root": td, "targets": ["pipeline.py::transform_payload"]})
+        p.write_text(fn_src.replace("step_60 = (len(items) + 60) * scale", "step_60 = (len(items) + 600) * scale") + "\n", encoding="utf-8")
+        delta_slice, _ = srv._handle_vibe_slice({"root": td, "targets": ["pipeline.py::transform_payload"]})
+
+    return {
+        "name": "infinite_carbon_v18",
+        "autopilot_raw_files_tokens": raw_multi_file_tok,
+        "autopilot_one_call_tokens": ap_tok,
+        "four_turn_session_billed_tokens": four_turn_billed_tok,
+        "one_turn_autopilot_session_billed_tokens": one_turn_autopilot_billed_tok,
+        "full_symbol_edit_output_tokens": vc.estimate_tokens(full_sym_edit_json),
+        "symbol_sub_edit_output_tokens": vc.estimate_tokens(micro_sub_edit_json),
+        "vibedsl_edit_output_tokens": vc.estimate_tokens(vibe_dsl_edit),
+        "post_edit_full_reslice_tokens": vc.estimate_tokens(first_slice),
+        "post_edit_delta_reslice_tokens": vc.estimate_tokens(delta_slice),
+    }
+
+
 def _pct(part: int, whole: int) -> str:
     if whole <= 0:
         return "0.0%"
@@ -381,6 +447,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     b3 = bench_compact_handoff()
     b4 = bench_connected_apps()
     b5 = bench_carbon_v17()
+    b6 = bench_infinite_carbon_v18()
     if args.json:
         print(
             json.dumps(
@@ -390,6 +457,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                     "compact_handoff": b3,
                     "connected_apps": b4,
                     "carbon_v17": b5,
+                    "infinite_carbon_v18": b6,
                 },
                 indent=2,
             )
@@ -457,6 +525,25 @@ def main(argv: Optional[list[str]] = None) -> int:
     ))
     print("| Raw Q&A file reads vs `vibe_ship(action=\"ground\")` card | {:,} | {:,} | {} |".format(
         b5["grounding_baseline_tokens"], b5["grounding_card_tokens"], _pct(b5["grounding_card_tokens"], b5["grounding_baseline_tokens"])
+    ))
+
+    print("\n# 6. v1.8.0 Infinite-Carbon Benchmark (1-Turn Autopilot, Symbol-Sub, Delta Dedup & VibeDSL)")
+    print("| Operation | Baseline Tokens | v1.8.0 Tokens | Reduction |")
+    print("| :--- | ---: | ---: | ---: |")
+    print("| Raw 3-file pre-edit reads vs 1-call `vibe_orient(autopilot=true)` | {:,} | {:,} | {} |".format(
+        b6["autopilot_raw_files_tokens"], b6["autopilot_one_call_tokens"], _pct(b6["autopilot_one_call_tokens"], b6["autopilot_raw_files_tokens"])
+    ))
+    print("| 4-turn investigation on 50k chat vs 1-turn Autopilot (session billed) | {:,} | {:,} | {} |".format(
+        b6["four_turn_session_billed_tokens"], b6["one_turn_autopilot_session_billed_tokens"], _pct(b6["one_turn_autopilot_session_billed_tokens"], b6["four_turn_session_billed_tokens"])
+    ))
+    print("| 140-line fn surgical edit OUTPUT (`symbol+replace` vs `symbol+sub`) | {:,} | {:,} | {} output tok |".format(
+        b6["full_symbol_edit_output_tokens"], b6["symbol_sub_edit_output_tokens"], _pct(b6["symbol_sub_edit_output_tokens"], b6["full_symbol_edit_output_tokens"])
+    ))
+    print("| 140-line fn surgical edit OUTPUT (`symbol+replace` vs `VibeDSL @sub`) | {:,} | {:,} | {} output tok |".format(
+        b6["full_symbol_edit_output_tokens"], b6["vibedsl_edit_output_tokens"], _pct(b6["vibedsl_edit_output_tokens"], b6["full_symbol_edit_output_tokens"])
+    ))
+    print("| Post-edit 140-line re-slice vs Incremental Delta Slice Dedup | {:,} | {:,} | {} |".format(
+        b6["post_edit_full_reslice_tokens"], b6["post_edit_delta_reslice_tokens"], _pct(b6["post_edit_delta_reslice_tokens"], b6["post_edit_full_reslice_tokens"])
     ))
     return 0
 

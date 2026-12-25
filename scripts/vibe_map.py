@@ -1394,6 +1394,221 @@ def _parse_shell(lines: List[str]) -> Tuple[List[Dict[str, Any]], List[str], str
     return symbols, [], ""
 
 
+def _find_ruby_end(lines: List[str], start_idx: int, max_scan: int = 1200) -> int:
+    depth = 0
+    open_re = re.compile(r"^\s*(?:class|module|def|if|unless|case|while|until|for|begin)\b|\bdo\s*(?:\|[^|]*\|)?\s*$")
+    end_re = re.compile(r"^\s*end\b")
+    limit = min(len(lines), start_idx + max_scan)
+    for i in range(start_idx, limit):
+        ln = lines[i].split("#", 1)[0]
+        if open_re.search(ln):
+            depth += 1
+        if end_re.search(ln):
+            depth -= 1
+            if depth <= 0:
+                return i + 1
+    return min(len(lines), start_idx + 1)
+
+
+def _parse_ruby(lines: List[str]) -> Tuple[List[Dict[str, Any]], List[str], str]:
+    symbols: List[Dict[str, Any]] = []
+    imports: List[str] = []
+    cur_cls: Optional[Dict[str, Any]] = None
+    for idx, line in enumerate(lines):
+        req_m = re.match(r"^\s*require(?:_relative)?\s+['\"]([^'\"]+)['\"]", line)
+        if req_m:
+            imports.append(req_m.group(1))
+            continue
+        cls_m = re.match(r"^\s*(class|module)\s+([A-Z][\w:]*)", line)
+        if cls_m:
+            end = _find_ruby_end(lines, idx)
+            node = {
+                "kind": cls_m.group(1),
+                "name": cls_m.group(2),
+                "qualname": cls_m.group(2),
+                "signature": "",
+                "start": idx + 1,
+                "end": end,
+                "exported": True,
+                "children": [],
+            }
+            symbols.append(node)
+            cur_cls = node
+            continue
+        fn_m = re.match(r"^\s*def\s+(?:self\.)?([A-Za-z_][\w?!]*)\s*(\([^)]*\))?", line)
+        if fn_m:
+            end = _find_ruby_end(lines, idx)
+            fname = fn_m.group(1)
+            sig = fn_m.group(2) or "()"
+            in_cls = cur_cls is not None and (idx + 1) <= int(cur_cls["end"])
+            qname = f"{cur_cls['name']}.{fname}" if in_cls and cur_cls else fname
+            fnode = {
+                "kind": "method" if in_cls else "fn",
+                "name": fname,
+                "qualname": qname,
+                "signature": sig,
+                "start": idx + 1,
+                "end": end,
+                "exported": not fname.startswith("_"),
+                "children": [],
+            }
+            if in_cls and cur_cls is not None:
+                cur_cls["children"].append(fnode)
+            else:
+                symbols.append(fnode)
+    return symbols, imports, ""
+
+
+def _parse_php(lines: List[str]) -> Tuple[List[Dict[str, Any]], List[str], str]:
+    symbols: List[Dict[str, Any]] = []
+    imports: List[str] = []
+    cur_cls: Optional[Dict[str, Any]] = None
+    for idx, line in enumerate(lines):
+        use_m = re.match(r"^\s*(?:use|require_once|include_once)\s+['\"]?([A-Za-z0-9_\\./-]+)", line)
+        if use_m:
+            imports.append(use_m.group(1))
+            continue
+        cls_m = re.match(r"^\s*(?:abstract\s+|final\s+|readonly\s+)*(class|interface|trait|enum)\s+([A-Za-z_]\w*)", line)
+        if cls_m:
+            end = find_brace_block_end(lines, idx)
+            node = {
+                "kind": cls_m.group(1),
+                "name": cls_m.group(2),
+                "qualname": cls_m.group(2),
+                "signature": "",
+                "start": idx + 1,
+                "end": end,
+                "exported": True,
+                "children": [],
+            }
+            symbols.append(node)
+            cur_cls = node
+            continue
+        fn_m = re.match(
+            r"^\s*(?:public|protected|private|static|abstract|final|\s)*function\s+&?([A-Za-z_]\w*)\s*(\([^)]*\))(?:\s*:\s*\??([A-Za-z0-9_\\|]+))?",
+            line,
+        )
+        if fn_m:
+            end = find_brace_block_end(lines, idx) if "{" in line or (idx + 1 < len(lines) and "{" in lines[idx + 1]) else idx + 1
+            fname = fn_m.group(1)
+            ret = f"->{fn_m.group(3)}" if fn_m.group(3) else ""
+            in_cls = cur_cls is not None and (idx + 1) <= int(cur_cls["end"])
+            qname = f"{cur_cls['name']}.{fname}" if in_cls and cur_cls else fname
+            fnode = {
+                "kind": "method" if in_cls else "fn",
+                "name": fname,
+                "qualname": qname,
+                "signature": (fn_m.group(2) or "()") + ret,
+                "start": idx + 1,
+                "end": end,
+                "exported": "private" not in line,
+                "children": [],
+            }
+            if in_cls and cur_cls is not None:
+                cur_cls["children"].append(fnode)
+            else:
+                symbols.append(fnode)
+    return symbols, imports, ""
+
+
+def _parse_sql(lines: List[str]) -> Tuple[List[Dict[str, Any]], List[str], str]:
+    symbols: List[Dict[str, Any]] = []
+    ddl_re = re.compile(
+        r"^\s*CREATE\s+(?:OR\s+REPLACE\s+)?(?:TEMP(?:ORARY)?\s+|MATERIALIZED\s+|UNIQUE\s+)?"
+        r"(TABLE|VIEW|FUNCTION|PROCEDURE|INDEX|TRIGGER|TYPE)\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\"']?([A-Za-z_][\w.]*)[`\"']?",
+        re.IGNORECASE,
+    )
+    for idx, line in enumerate(lines):
+        m = ddl_re.match(line)
+        if not m:
+            continue
+        kind = m.group(1).lower()
+        name = m.group(2)
+        end = idx + 1
+        for j in range(idx, min(len(lines), idx + 300)):
+            end = j + 1
+            if ";" in lines[j] and kind in ("table", "view", "index", "type"):
+                break
+            if re.search(r"\bEND\s*;|\$\$\s*;", lines[j], re.IGNORECASE):
+                break
+        symbols.append({
+            "kind": kind,
+            "name": name,
+            "qualname": name,
+            "signature": "",
+            "start": idx + 1,
+            "end": end,
+            "exported": True,
+            "children": [],
+        })
+    return symbols, [], ""
+
+
+def _parse_modern_polyglot(lines: List[str], lang: str) -> Tuple[List[Dict[str, Any]], List[str], str]:
+    """Fast structural AST/symbol extraction for GraphQL, Protobuf, Zig, Elixir, and R."""
+    symbols: List[Dict[str, Any]] = []
+    imports: List[str] = []
+    for idx, line in enumerate(lines):
+        if lang == "graphql":
+            m = re.match(r"^\s*(type|input|interface|enum|union|scalar|fragment)\s+([A-Za-z_]\w*)", line)
+            if m:
+                end = find_brace_block_end(lines, idx) if "{" in line else idx + 1
+                symbols.append({"kind": m.group(1), "name": m.group(2), "qualname": m.group(2), "signature": "", "start": idx + 1, "end": end, "exported": True, "children": []})
+        elif lang == "proto":
+            im = re.match(r'^\s*import\s+"([^"]+)"', line)
+            if im:
+                imports.append(im.group(1))
+                continue
+            m = re.match(r"^\s*(message|service|enum|rpc)\s+([A-Za-z_]\w*)", line)
+            if m:
+                end = find_brace_block_end(lines, idx) if "{" in line else idx + 1
+                symbols.append({"kind": m.group(1), "name": m.group(2), "qualname": m.group(2), "signature": "", "start": idx + 1, "end": end, "exported": True, "children": []})
+        elif lang == "zig":
+            im = re.search(r'@import\("([^"]+)"\)', line)
+            if im:
+                imports.append(im.group(1))
+            m = re.match(r"^\s*(?:pub\s+)?fn\s+([A-Za-z_]\w*)\s*(\([^)]*\))", line) or re.match(
+                r"^\s*(?:pub\s+)?const\s+([A-Za-z_]\w*)\s*=\s*(?:packed\s+|extern\s+)?(struct|enum|union)\b", line
+            )
+            if m:
+                end = find_brace_block_end(lines, idx)
+                is_fn = "fn " in line
+                symbols.append({
+                    "kind": "fn" if is_fn else m.group(2),
+                    "name": m.group(1),
+                    "qualname": m.group(1),
+                    "signature": m.group(2) if is_fn else "",
+                    "start": idx + 1,
+                    "end": end,
+                    "exported": line.lstrip().startswith("pub "),
+                    "children": [],
+                })
+        elif lang == "elixir":
+            im = re.match(r"^\s*(?:alias|use|import)\s+([A-Z][\w.]*)", line)
+            if im:
+                imports.append(im.group(1))
+                continue
+            m = re.match(r"^\s*(defmodule|def|defp|defmacro)\s+([A-Za-z_][\w.?!]*)\s*(\([^)]*\))?", line)
+            if m:
+                end = _find_ruby_end(lines, idx)
+                kind = "module" if m.group(1) == "defmodule" else "fn"
+                symbols.append({
+                    "kind": kind,
+                    "name": m.group(2),
+                    "qualname": m.group(2),
+                    "signature": m.group(3) or "",
+                    "start": idx + 1,
+                    "end": end,
+                    "exported": m.group(1) != "defp",
+                    "children": [],
+                })
+        elif lang == "r":
+            m = re.match(r"^\s*([A-Za-z_.][\w.]*)\s*(?:<-|=)\s*function\s*(\([^)]*\))", line)
+            if m:
+                end = find_brace_block_end(lines, idx) if "{" in line else idx + 1
+                symbols.append({"kind": "fn", "name": m.group(1), "qualname": m.group(1), "signature": m.group(2), "start": idx + 1, "end": end, "exported": True, "children": []})
+    return symbols, imports, ""
+
 _JS_TS_EXTS = frozenset({".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs"})
 _NODE_TS_AST_SCRIPT = Path(__file__).resolve().parent / "vibe_ts_ast.mjs"
 
@@ -1575,8 +1790,16 @@ def parse_file_symbols(
         syms, imps, note = _parse_rust(lines)
     elif lang == "go":
         syms, imps, note = _parse_go(lines)
-    elif lang in ("dart", "java", "csharp", "kotlin", "swift", "cpp", "c"):
+    elif lang in ("dart", "java", "csharp", "kotlin", "swift", "cpp", "c", "scala"):
         syms, imps, note = _parse_oop(lines)
+    elif lang == "ruby":
+        syms, imps, note = _parse_ruby(lines)
+    elif lang == "php":
+        syms, imps, note = _parse_php(lines)
+    elif lang == "sql":
+        syms, imps, note = _parse_sql(lines)
+    elif lang in ("graphql", "proto", "zig", "elixir", "r"):
+        syms, imps, note = _parse_modern_polyglot(lines, lang)
     elif lang in ("lua", "luau"):
         syms, imps, note = _parse_lua(text, lines)
     elif lang == "json":

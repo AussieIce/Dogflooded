@@ -221,16 +221,80 @@ def _apply_symbol_replace(
     )
 
 
+def _apply_symbol_sub(
+    fpath: Path,
+    root_resolved: Path,
+    content: str,
+    symbol_name: str,
+    subs: Any,
+    expect_sha256: Optional[str] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Apply 1+ micro search/replace subs scoped strictly inside an AST symbol's line boundaries."""
+    if not isinstance(symbol_name, str) or not symbol_name.strip():
+        return None, "symbol must be a non-empty string"
+    if not isinstance(subs, list) or not subs:
+        return None, "'sub' must be a non-empty list of [old, new] pairs or {old, new} objects"
+    try:
+        import vibe_slice as _vs
+    except ImportError as exc:
+        return None, "vibe_slice unavailable for symbol patching: {}".format(exc)
+
+    use_crlf = "\r\n" in content
+    norm_text = content.replace("\r\n", "\n")
+    matches, available = _vs.find_symbol_in_file(fpath, root_resolved, norm_text, symbol_name.strip())
+    if not matches:
+        hint = ", ".join(available[:8]) if available else "no symbols parsed"
+        return None, "symbol {!r} not found (available: {})".format(symbol_name, hint)
+    if len(matches) > 1:
+        spans = ", ".join("{}[L{}-{}]".format(m.get("qualname"), m.get("start"), m.get("end")) for m in matches[:5])
+        return None, "ambiguous symbol {!r} ({} matches: {})".format(symbol_name, len(matches), spans)
+
+    sym = matches[0]
+    s_ln, e_ln = int(sym["start"]), int(sym["end"])
+    norm_lines = norm_text.split("\n")
+    if norm_text.endswith("\n") and norm_lines and norm_lines[-1] == "":
+        norm_lines = norm_lines[:-1]
+    span_text = "\n".join(norm_lines[s_ln - 1 : e_ln])
+
+    for s_idx, item in enumerate(subs, 1):
+        if isinstance(item, (list, tuple)) and len(item) >= 2:
+            old_s, new_s = item[0], item[1]
+            rep_all = bool(item[2]) if len(item) >= 3 else False
+        elif isinstance(item, dict):
+            old_s, new_s = item.get("old"), item.get("new")
+            rep_all = bool(item.get("all", False))
+        else:
+            return None, "sub #{} in symbol {!r} must be [old, new] or {{old, new}}".format(s_idx, symbol_name)
+        updated_span, sub_err = _apply_single_replace(span_text, old_s, new_s, rep_all)
+        if sub_err is not None:
+            return None, "symbol {!r} sub #{}: {}".format(symbol_name, s_idx, sub_err)
+        assert updated_span is not None
+        span_text = updated_span
+
+    if use_crlf:
+        span_text = span_text.replace("\n", "\r\n")
+    return _apply_line_span_replace(content, s_ln, e_ln, span_text, expect_sha256=expect_sha256)
+
+
 def _apply_single_op_dict(
     fpath: Path,
     root_resolved: Path,
     content: str,
     op: Dict[str, Any],
 ) -> Tuple[Optional[str], Optional[str]]:
-    """Dispatch a single edit dict (symbol, start_line/end_line, or target/replace)."""
+    """Dispatch a single edit dict (symbol+sub, symbol+replace, start_line/end_line, or target/replace)."""
     if "symbol" in op:
+        if "sub" in op:
+            return _apply_symbol_sub(
+                fpath,
+                root_resolved,
+                content,
+                op["symbol"],
+                op["sub"],
+                expect_sha256=op.get("expect_sha256"),
+            )
         if "replace" not in op:
-            return None, "'symbol' edit requires 'replace'"
+            return None, "'symbol' edit requires either 'sub' or 'replace'"
         return _apply_symbol_replace(
             fpath,
             root_resolved,
@@ -251,8 +315,7 @@ def _apply_single_op_dict(
         )
     if "target" in op and "replace" in op:
         return _apply_single_replace(content, op["target"], op["replace"], bool(op.get("all", False)))
-    return None, "requires ('symbol' + 'replace'), ('start_line' + 'end_line' + 'replace'), or ('target' + 'replace')"
-
+    return None, "requires ('symbol' + 'sub'|'replace'), ('start_line' + 'end_line' + 'replace'), or ('target' + 'replace')"
 
 def _apply_single_replace(
     content: str,
@@ -933,6 +996,27 @@ def cmd_apply(args: argparse.Namespace) -> int:
         for detail in ship_details:
             lines.append("  " + detail)
 
+    t_rc = 0
+    if getattr(args, "targeted_tests", False) and not rolled_back and (args.no_ship or ship_rc == 0):
+        try:
+            import vibe_autopilot
+            t_rels = [item["rel"] for item in plan]
+            t_syms = [str(e.get("symbol")) for e in edits if isinstance(e, dict) and e.get("symbol")]
+            t_rc, t_summary = vibe_autopilot.run_targeted_tests(target_dir, t_rels, t_syms)
+            lines.append("- targeted_tests: " + t_summary)
+            if t_rc != 0 and args.rollback_on_block and snap_path is not None and snap_path.is_file():
+                snap_payload = json.loads(snap_path.read_bytes().decode("utf-8"))
+                _restored, rb_err = _restore_from_snapshot_data(target_dir, snap_payload.get("files", []))
+                if rb_err is None:
+                    try:
+                        snap_path.unlink()
+                    except OSError:
+                        pass
+                    lines[0] = "# VIBE APPLY: {} [ROLLED BACK — targeted tests FAILED | {:.2f}s]".format(
+                        repo_name, time.monotonic() - t0
+                    )
+        except Exception as exc:
+            lines.append("- targeted_tests: SKIP ({})".format(exc))
     # Enforce strict token budget
     report = "\n".join(lines)
     if vibe_common.estimate_tokens(report) > args.budget:
@@ -956,7 +1040,7 @@ def cmd_apply(args: argparse.Namespace) -> int:
     )
     footer = vibe_common.format_savings_footer(stats)
     sys.stdout.write(report + "\n" + footer + "\n")
-    return 0 if (args.no_ship or ship_rc == 0) else 1
+    return 0 if ((args.no_ship or ship_rc == 0) and t_rc == 0) else 1
 
 
 def cmd_undo(args: argparse.Namespace) -> int:
@@ -1055,6 +1139,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--fast",
         action="store_true",
         help="Pass --fast to vibe_ship (syntax/typecheck/lint only; skip slow tests).",
+    )
+    p_apply.add_argument(
+        "--targeted-tests",
+        action="store_true",
+        help="Auto-discover and run fast targeted unit tests covering touched files/symbols.",
     )
     p_apply.add_argument(
         "--rollback-on-block",

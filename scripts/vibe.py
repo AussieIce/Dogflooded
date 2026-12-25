@@ -20,6 +20,8 @@ import vibe_common  # noqa: E402
 # Map command -> (script_filename, prepended_subargs)
 COMMAND_MAP: Dict[str, Tuple[str, List[str]]] = {
     "batch": ("vibe_batch.py", []),
+    "autopilot": ("vibe_autopilot.py", []),
+    "dsl": ("vibe_dsl.py", []),
     "ctx": ("vibe_context.py", []),
     "context": ("vibe_context.py", []),
     "map": ("vibe_map.py", []),
@@ -51,7 +53,7 @@ COMMAND_MAP: Dict[str, Tuple[str, List[str]]] = {
 }
 
 CHEAT_SHEET = """Vibe Overdrive v6 — Unified CLI: python vibe.py <cmd> [args...]
-  [Orient]  batch | ctx (context) | map | slice | search | graph | split
+  [Orient]  autopilot | dsl | batch | ctx (context) | map | slice | search | graph | split
   [Build]   design | scaffold | codemod | apply
   [Verify]  run | verify | audit | diff | probe | ground | session-audit | app-filter | ship
   [Memory]  memory (mem) | state | meter | handoff

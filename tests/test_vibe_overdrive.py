@@ -1142,6 +1142,192 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             )
             self.assertIn("ANSWER VERIFICATION: PASS", ok_out)
 
+    def test_v18_symbol_sub_isolation_and_targeted_tests_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "calc.py").write_text(
+                "\n".join(
+                    [
+                        "def alpha(x: int) -> int:",
+                        "    factor = 2",
+                        "    return x * factor",
+                        "",
+                        "def beta(x: int) -> int:",
+                        "    factor = 2",
+                        "    return x + factor",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            tests_dir = root / "tests"
+            tests_dir.mkdir()
+            (tests_dir / "test_calc.py").write_text(
+                "\n".join(
+                    [
+                        "import unittest",
+                        "from calc import alpha, beta",
+                        "",
+                        "class TestCalc(unittest.TestCase):",
+                        "    def test_alpha(self):",
+                        "        self.assertEqual(alpha(5), 15)",
+                        "    def test_beta(self):",
+                        "        self.assertEqual(beta(5), 7)",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            # 1. Symbol-scoped `sub` patches `factor = 2` ONLY inside `alpha` (leaving `beta` untouched!)
+            # and passes targeted unit tests automatically!
+            spec_ok = {
+                "edits": [
+                    {
+                        "file": "calc.py",
+                        "symbol": "alpha",
+                        "sub": [["factor = 2", "factor = 3"]],
+                    }
+                ]
+            }
+            sf_ok = root / "spec_ok.json"
+            sf_ok.write_text(json.dumps(spec_ok), encoding="utf-8")
+
+            import io as _io
+            import contextlib as _cl
+
+            buf = _io.StringIO()
+            with _cl.redirect_stdout(buf):
+                rc = vibe_apply.main(
+                    ["apply", td, "--spec", str(sf_ok), "--no-ship", "--targeted-tests", "--rollback-on-block", "--no-telemetry"]
+                )
+            self.assertEqual(rc, 0)
+            updated = (root / "calc.py").read_text(encoding="utf-8")
+            self.assertIn("def alpha(x: int) -> int:\n    factor = 3", updated)
+            self.assertIn("def beta(x: int) -> int:\n    factor = 2", updated)
+            self.assertIn("targeted_tests: PASS", buf.getvalue())
+
+            # 2. Breaking `alpha` fails targeted tests and auto-rolls back `calc.py`!
+            spec_bad = {
+                "edits": [
+                    {
+                        "file": "calc.py",
+                        "symbol": "alpha",
+                        "sub": [["factor = 3", "factor = 99"]],
+                    }
+                ]
+            }
+            sf_bad = root / "spec_bad.json"
+            sf_bad.write_text(json.dumps(spec_bad), encoding="utf-8")
+            buf2 = _io.StringIO()
+            with _cl.redirect_stdout(buf2):
+                rc2 = vibe_apply.main(
+                    ["apply", td, "--spec", str(sf_bad), "--no-ship", "--targeted-tests", "--rollback-on-block", "--no-telemetry"]
+                )
+            self.assertNotEqual(rc2, 0)
+            self.assertIn("ROLLED BACK — targeted tests FAILED", buf2.getvalue())
+            self.assertIn("factor = 3", (root / "calc.py").read_text(encoding="utf-8"))
+
+    def test_v18_post_edit_delta_slice_dedup(self) -> None:
+        mod = _load_mcp_module()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            lines = ["def big_pipeline(n: int) -> int:", "    total = 0"]
+            for i in range(1, 55):
+                lines.append(f"    total += (n + {i}) % 7")
+            lines.append("    return total")
+            (root / "pipe.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+            mod._SESSION_SENT_HASHES.clear()
+            mod._SESSION_SENT_TS.clear()
+            mod._SESSION_SENT_TEXTS.clear()
+
+            first_out, err1 = mod._handle_vibe_slice({"root": td, "targets": ["pipe.py::big_pipeline"]})
+            self.assertFalse(err1)
+            self.assertNotIn("DELTA FROM PREVIOUS SLICE", first_out)
+
+            # Mutate 1 line out of 57 lines -> re-slicing (non-raw) emits compact delta instead of 57 lines!
+            lines[25] = "    total += (n + 999) % 13"
+            (root / "pipe.py").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            delta_out, err2 = mod._handle_vibe_slice({"root": td, "targets": ["pipe.py::big_pipeline"]})
+            self.assertFalse(err2)
+            self.assertIn("DELTA FROM PREVIOUS SLICE", delta_out)
+            self.assertIn("+   26|     total += (n + 999) % 13", delta_out)
+            self.assertLess(len(delta_out), len(first_out) * 0.45)
+
+            # raw_unredacted=True still returns 100% full verbatim body for editing!
+            raw_out, err3 = mod._handle_vibe_slice(
+                {"root": td, "targets": ["pipe.py::big_pipeline"], "raw_unredacted": True}
+            )
+            self.assertFalse(err3)
+            self.assertNotIn("DELTA FROM PREVIOUS SLICE", raw_out)
+            self.assertIn("total += (n + 50) % 7", raw_out)
+
+    def test_v18_autopilot_and_vibedsl_one_turn(self) -> None:
+        mod = _load_mcp_module()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "orders.py").write_text(
+                "\n".join(
+                    [
+                        "def apply_discount(cents: int, pct: int = 10) -> int:",
+                        '    """Apply integer percentage discount."""',
+                        "    return cents - (cents * pct // 100)",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (root / "tests").mkdir()
+            (root / "tests" / "test_orders.py").write_text(
+                "import unittest\nfrom orders import apply_discount\n"
+                "class T(unittest.TestCase):\n"
+                "    def test_apply_discount(self):\n"
+                "        self.assertEqual(apply_discount(100), 90)\n",
+                encoding="utf-8",
+            )
+
+            # 1. 1-turn autopilot returns edit-ready slice + sha256 + contracts + fast_test
+            ap_out, ap_err = mod._handle_vibe_orient(
+                {"path": td, "query": "apply_discount", "autopilot": True}
+            )
+            self.assertFalse(ap_err)
+            self.assertIn("# VIBE AUTOPILOT:", ap_out)
+            self.assertIn("sha256=", ap_out)
+            self.assertIn("fast_test:", ap_out)
+            self.assertIn("test_orders", ap_out)
+
+            # 2. VibeDSL executes multi-op inspection + symbol micro-sub in 1 call
+            dsl_prog = (
+                '@sig orders.py; '
+                '@sub orders.py::apply_discount "pct: int = 10" -> "pct: int = 15"; '
+                '@ground orders.py::apply_discount'
+            )
+            dsl_out, dsl_err = mod._handle_vibe_ship({"path": td, "action": "dsl", "query": dsl_prog})
+            self.assertFalse(dsl_err)
+            self.assertIn("pct: int = 15", (root / "orders.py").read_text(encoding="utf-8"))
+            self.assertIn("# ANSWER GROUNDING:", dsl_out)
+
+    def test_v18_polyglot_ast_parsers(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            samples = {
+                "app.rb": "require 'json'\nclass Billing\n  def charge(cents)\n    cents\n  end\nend\n",
+                "User.php": "<?php\nuse App\\Auth;\nclass User {\n  public function fullName(string $a): string { return $a; }\n}\n",
+                "schema.sql": "CREATE TABLE accounts (\n  id INT PRIMARY KEY\n);\nCREATE VIEW active_accounts AS SELECT * FROM accounts;\n",
+                "api.graphql": "type Query {\n  user(id: ID!): User\n}\ntype User {\n  id: ID!\n}\n",
+                "svc.proto": 'syntax = "proto3";\nmessage OrderReq { int32 id = 1; }\nservice OrderSvc { rpc Get(OrderReq) returns (OrderReq); }\n',
+                "math.zig": 'const std = @import("std");\npub const Vec2 = struct { x: f32, y: f32 };\npub fn dot(a: Vec2, b: Vec2) f32 {\n  return a.x * b.x;\n}\n',
+                "worker.ex": "defmodule App.Worker do\n  alias App.Repo\n  def perform(job_id) do\n    job_id\n  end\nend\n",
+            }
+            for fname, body in samples.items():
+                fp = root / fname
+                fp.write_text(body, encoding="utf-8")
+                rec = vibe_map.parse_file_symbols(fp, root)
+                self.assertIsNotNone(rec, f"failed to parse {fname}")
+                assert rec is not None
+                self.assertGreaterEqual(len(rec["symbols"]), 1, f"0 symbols extracted from {fname}")
+
 
 if __name__ == "__main__":
     unittest.main()

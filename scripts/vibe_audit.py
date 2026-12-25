@@ -415,10 +415,6 @@ def _is_suppressed_at_line(
     return False
 
 
-def _has_suppress_comment(line: str) -> bool:
-    return _comment_suppresses(_extract_inline_comment(line), "*", "*")
-
-
 def _is_placeholder_secret(matched: str) -> bool:
     low = matched.lower()
     # Regex metacharacters mean this is a regex pattern, not an actual credential

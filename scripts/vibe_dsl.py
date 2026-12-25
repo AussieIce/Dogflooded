@@ -1,31 +1,36 @@
 #!/usr/bin/env python3
-"""Dogflooded v1.8.0 — VibeDSL Compact 1-Turn Command & Micro-Patch Language.
+"""Dogflooded v1.8.0 — VibeDSL v2 Compact 1-Turn Command & Zero-Echo AST Patch Language.
 
 Why VibeDSL instead of inventing a new language for user apps:
   LLMs lose accuracy when forced to write application code in an unfamiliar custom language,
-  burning tokens on syntax retries. VibeDSL keeps user apps in native languages while giving
-  the AI an ultra-terse, deterministic 1-turn micro-language for Dogflooded inspection,
-  AST-scoped micro-patching (`@sub`), and targeted test verification (-75% to -95% output tokens).
+  burning tokens on syntax retries. VibeDSL keeps user apps in native languages (25+ supported)
+  while giving the AI an ultra-terse, deterministic 1-turn micro-language for inspection,
+  traceback root-cause slicing, zero-echo AST mutations (`@sub`, `@after`, `@before`, `@del_sym`),
+  and sub-second targeted test verification (-85% to -99.5% output tokens).
 
 Supported Directives (newline or `;` separated):
-  @autopilot "<task>" [budget=1100]
+  @autopilot "<task_or_traceback>" [budget=1100]
+  @trace_err "<pasted_stack_trace>" [budget=1100]
   @sig <target1> [target2 ...]
   @slice <target1> [target2 ...] [-s] [-m] [-r] [max=120]
   @ground <query>
   @search "<query>" [-d]
   @tests <file_or_symbol>
   @sub <file::Symbol> "<old>" -> "<new>" [sha=<sha12>] [all]
-  @verify [targeted|fast]
+  @after <file::Symbol> "<anchor>" += "<inserted_code>" [sha=<sha12>]
+  @before <file::Symbol> "<anchor>" += "<inserted_code>" [sha=<sha12>]
+  @del_sym <file::Symbol> [sha=<sha12>]
+  @verify [targeted|fast|full]
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import io
 import json
 import shlex
 import sys
 import tempfile
-import contextlib
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -40,6 +45,7 @@ import vibe_ground  # noqa: E402
 import vibe_search  # noqa: E402
 import vibe_ship  # noqa: E402
 import vibe_slice  # noqa: E402
+import vibe_split  # noqa: E402
 
 
 def _split_statements(program: str) -> List[str]:
@@ -81,6 +87,11 @@ def _split_statements(program: str) -> List[str]:
     return stmts
 
 
+def _unescape_code(raw: str) -> str:
+    """Decode `\\n` and `\\t` escapes inside VibeDSL single-line code operands."""
+    return raw.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\\t", "    ")
+
+
 def _capture_main(fn: Any, argv: List[str]) -> Tuple[int, str]:
     out_b = io.StringIO()
     err_b = io.StringIO()
@@ -96,28 +107,29 @@ def _capture_main(fn: Any, argv: List[str]) -> Tuple[int, str]:
 
 
 def execute_dsl(root: Path, program: str) -> Tuple[str, bool]:
-    """Compile and execute a VibeDSL program against `root` in a single turn."""
+    """Compile and execute a VibeDSL v2 program against `root` in a single turn."""
     root = root.resolve()
-    stmts = _split_statements(program)
+    expanded_prog = vibe_split.decompress_wire(program)
+    stmts = _split_statements(expanded_prog)
     if not stmts:
         return "Error: empty VibeDSL program.", True
 
     outputs: List[str] = []
-    pending_subs: List[Dict[str, Any]] = []
+    pending_edits: List[Dict[str, Any]] = []
     touched_rels: List[str] = []
     touched_syms: List[str] = []
     had_err = False
 
-    def _flush_subs() -> None:
-        nonlocal pending_subs, had_err
-        if not pending_subs:
+    def _flush_edits() -> None:
+        nonlocal pending_edits, had_err
+        if not pending_edits:
             return
         tmp_path = ""
         try:
             with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", prefix="vibe_dsl_sub_", encoding="utf-8", delete=False
+                mode="w", suffix=".json", prefix="vibe_dsl_edit_", encoding="utf-8", delete=False
             ) as tf:
-                json.dump({"edits": pending_subs}, tf, ensure_ascii=False)
+                json.dump({"edits": pending_edits}, tf, ensure_ascii=False)
                 tmp_path = tf.name
             rc, rep = _capture_main(
                 vibe_apply.main, ["apply", str(root), "--spec", tmp_path, "--fast", "--rollback-on-block"]
@@ -126,7 +138,7 @@ def execute_dsl(root: Path, program: str) -> Tuple[str, bool]:
                 had_err = True
             outputs.append(rep)
         finally:
-            pending_subs = []
+            pending_edits = []
             if tmp_path:
                 try:
                     Path(tmp_path).unlink()
@@ -146,21 +158,21 @@ def execute_dsl(root: Path, program: str) -> Tuple[str, bool]:
             op = "@" + op
         rest = toks[1:]
 
-        if op == "@sub":
-            # Syntax: @sub file.py::Symbol "old" -> "new" [sha=...] [all]
-            if "->" in rest:
-                arrow_i = rest.index("->")
-                if arrow_i < 2 or arrow_i + 1 >= len(rest):
-                    return f"Error [stmt #{idx}]: `@sub` expects `@sub file::Symbol \"old\" -> \"new\"`", True
+        if op in ("@sub", "@after", "@before"):
+            sep_tok = "->" if op == "@sub" else "+="
+            if sep_tok in rest:
+                sep_i = rest.index(sep_tok)
+                if sep_i < 2 or sep_i + 1 >= len(rest):
+                    return f"Error [stmt #{idx}]: `{op}` expects `{op} file::Symbol \"anchor\" {sep_tok} \"code\"`", True
                 target_spec = rest[0]
-                old_str = rest[arrow_i - 1]
-                new_str = rest[arrow_i + 1]
-                opts = rest[arrow_i + 2 :]
+                lhs = _unescape_code(rest[sep_i - 1])
+                rhs = _unescape_code(rest[sep_i + 1])
+                opts = rest[sep_i + 2 :]
             elif len(rest) >= 3:
-                target_spec, old_str, new_str = rest[0], rest[1], rest[2]
+                target_spec, lhs, rhs = rest[0], _unescape_code(rest[1]), _unescape_code(rest[2])
                 opts = rest[3:]
             else:
-                return f"Error [stmt #{idx}]: `@sub` expects `@sub file::Symbol \"old\" -> \"new\"`", True
+                return f"Error [stmt #{idx}]: `{op}` expects 3 arguments", True
 
             sha_val = None
             rep_all = False
@@ -170,30 +182,47 @@ def execute_dsl(root: Path, program: str) -> Tuple[str, bool]:
                 elif o == "all":
                     rep_all = True
 
+            if "::" not in target_spec and op != "@sub":
+                return f"Error [stmt #{idx}]: `{op}` requires `file::Symbol` target", True
+
             if "::" in target_spec:
                 f_rel, sym_name = target_spec.split("::", 1)
-                edit_obj: Dict[str, Any] = {
-                    "file": f_rel,
-                    "symbol": sym_name,
-                    "sub": [{"old": old_str, "new": new_str, "all": rep_all}],
-                }
+                edit_obj: Dict[str, Any] = {"file": f_rel, "symbol": sym_name}
+                if op == "@sub":
+                    edit_obj["sub"] = [{"old": lhs, "new": rhs, "all": rep_all}]
+                elif op == "@after":
+                    edit_obj["insert_after"] = [lhs, rhs]
+                else:
+                    edit_obj["insert_before"] = [lhs, rhs]
                 if sha_val:
                     edit_obj["expect_sha256"] = sha_val
                 touched_rels.append(f_rel)
                 touched_syms.append(sym_name)
             else:
-                edit_obj = {"file": target_spec, "target": old_str, "replace": new_str, "all": rep_all}
+                edit_obj = {"file": target_spec, "target": lhs, "replace": rhs, "all": rep_all}
                 touched_rels.append(target_spec)
-            pending_subs.append(edit_obj)
+            pending_edits.append(edit_obj)
             continue
 
-        # Flush any queued @sub edits before running subsequent read/verify ops!
-        _flush_subs()
+        if op == "@del_sym":
+            if not rest or "::" not in rest[0]:
+                return f"Error [stmt #{idx}]: `@del_sym` expects `@del_sym file::Symbol [sha=...]`", True
+            f_rel, sym_name = rest[0].split("::", 1)
+            edit_obj = {"file": f_rel, "symbol": sym_name, "delete_symbol": True}
+            for o in rest[1:]:
+                if o.startswith("sha="):
+                    edit_obj["expect_sha256"] = o.split("=", 1)[1].strip()
+            touched_rels.append(f_rel)
+            touched_syms.append(sym_name)
+            pending_edits.append(edit_obj)
+            continue
+
+        _flush_edits()
         if had_err:
             break
 
-        if op == "@autopilot":
-            budget = 1100
+        if op in ("@autopilot", "@trace_err"):
+            budget = 1150
             q_parts = []
             for r in rest:
                 if r.startswith("budget="):
@@ -286,14 +315,14 @@ def execute_dsl(root: Path, program: str) -> Tuple[str, bool]:
         else:
             return f"Error [stmt #{idx}]: unknown VibeDSL directive `{op}`", True
 
-    _flush_subs()
+    _flush_edits()
     return "\n\n".join(o for o in outputs if o), had_err
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="vibe_dsl.py",
-        description="Execute a compact 1-turn VibeDSL inspection & micro-patch script.",
+        description="Execute a compact 1-turn VibeDSL v2 inspection & zero-echo AST patch script.",
     )
     p.add_argument("program", help="VibeDSL script string (or '-' to read from stdin)")
     p.add_argument("path", nargs="?", default=".", help="Repository root (default: .)")

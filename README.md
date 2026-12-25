@@ -33,10 +33,10 @@
 
 Every extra tool turn re-sends your **entire** conversation history, while full-file reads, full-function edit echoes, and ungrounded code guesses burn tokens and degrade task accuracy.
 
-- **1-Turn Task Autopilot & Targeted Test Router (`-74.9%` billed session tokens, `v1.8.0`)** — `vibe_orient(..., autopilot=true)` collapses a 4-turn investigation (`orient → search → slice → ground → find tests`) into **one `<50 ms` call (~1,031 tok)** with edit-ready slices, `sha256` stamps, caller arity contracts, and the exact fast unit-test command — saving **~152,169 billed session tokens** on a 50k-token chat.
-- **Symbol-Scoped Micro-Sub (`-97.7%` output tok) & `VibeDSL` (`-98.5%` output tok, `v1.8.0`)** — Patch 1–5 lines strictly inside an AST symbol's boundaries via `{"symbol": "fn", "sub": [["old", "new"]]}` or 1-line `VibeDSL` (`@sub file.py::fn "old" -> "new"; @verify targeted`) in **24–36 output tokens** instead of echoing 1,596 tokens of full function body, with automatic `<1s` targeted unit-test verification and rollback on test failure.
-- **Post-Edit Incremental Delta Slice Dedup (`-91.5%`, `v1.8.0`)** — Re-slicing a large function after a small edit emits only the `±2`-line changed hunks (`[DELTA FROM PREVIOUS SLICE]`) instead of re-sending 140 unchanged lines, while unchanged repeat reads hit 1-line SHA-256 dedup (**-99.5%**).
-- **25+ Language Polyglot AST Cartographer (`v1.8.0`)** — Zero-dependency symbol, signature, and import extraction across Python, TypeScript/TSX, JavaScript/JSX, Rust, Go, Java, Kotlin, C#, C/C++, Swift, Dart, Scala, Ruby, PHP, SQL, GraphQL, Protobuf, Zig, Elixir, Lua/Luau, R, Shell/PowerShell, HTML/Vue/Svelte, CSS/SCSS, and JSON/YAML/TOML.
+- **1-Turn Task Autopilot, Traceback Root-Cause Slicer & Targeted Test Router (`-74.9%` billed session tokens, `v1.8.0`)** — `vibe_orient(..., autopilot=true)` collapses a 4-turn investigation (`orient → search → slice → ground → find tests`) or a pasted polyglot stack trace into **one `<50 ms` call (~1,083 tok vs 42,610 raw, `-97.5%`)** with edit-ready slices, `CRASH@L...` line focus, `git diff` WIP hunk boosting, caller usage ripples, recalled rollback pitfalls, and the exact fast unit-test command — saving **~152,117 billed session tokens** on a 50k-token chat.
+- **Zero-Echo AST Mutations (`sub`, `insert_before`, `insert_after`, `delete_symbol`) & `VibeDSL` v2 (`-98.5%` output tok, `v1.8.0`)** — Patch, insert, or delete code strictly inside an AST symbol's boundaries across **25+ languages** via `{"symbol": "fn", "sub": [["old", "new"]]}` (`36` out tok), `insert_before`/`insert_after`, `delete_symbol: true`, or 1-line `VibeDSL` (`@sub`, `@before`, `@after`, `@del_sym`, `@trace_err`) in **24 output tokens** instead of echoing 1,596 tokens of full function body, with `<1s` targeted unit-test auto-rollback and `.vibe/AUTO_PITFALLS.jsonl` self-immunization.
+- **Post-Edit Incremental Delta Dedup (`-91.5%`) & Global 6-Tool MCP Spill-Shield (`v1.8.0`)** — Re-slicing a modified function emits only `±2` changed hunk lines (`[DELTA FROM PREVIOUS SLICE]`), while the 9,400-byte Global MCP Spill-Shield applies lossless `@p1=...` wire compaction and safe line caps across all 6 MCP tools so responses never trigger `>10 KB` host disk spills.
+- **25+ Language Polyglot AST & TS/JS/Go/Rust Caller-Drift + Hazard Guard (`v1.8.0`)** — Zero-dependency symbol extraction across Python, TS/TSX, JS/JSX, Rust, Go, Java, Kotlin, C#, C/C++, Swift, Dart, Scala, Ruby, PHP, SQL, GraphQL, Protobuf, Zig, Elixir, Lua/Luau, R, Shell/PowerShell, HTML/Vue/Svelte, CSS/SCSS, and JSON/YAML/TOML, plus polyglot `contract_warn` caller arity drift and bug-hazard grounding (`JSON.parse` without `try/catch`, `any` escapes, `.unwrap()` panics, ignored Go errors).
 - **AST Answer Grounding, Fact-Checking & Caller-Contract Guard (`-99.3%`, `v1.7.0`)** — `vibe_ship(action="ground")` builds a ~136-token verified AST answer card (`file:Lstart-Lend`, arity, callers, edge-case hazards, test coverage); `verify_answer` catches hallucinated files, lines, and call arities in `<25 ms`; `vibe_edit_and_ship` warns immediately when a signature change breaks internal callers.
 - **Scan Typed APIs (`-93.8%`) & MCP Spill-Guard (`0` disk spills)** — `vibe_slice(..., signatures_only=true)` scans 1,300+ line APIs in ~877 tokens, and the 2,200-token Spill-Guard prevents `>10 KB` multi-target MCP disk spills.
 - **Connected-App Compression (Blender `-99.6%`, Chrome `-97.0%`, Photoshop `-96.0%`) & `/compact` Handoff (`-99.3%`)** — Built into `vibe_run` and `vibe_ship` with zero external dependencies.
@@ -91,8 +91,8 @@ python scripts/vibe.py session-audit path/to/transcript.jsonl
 
 | Operation | Baseline Tokens | **Dogflooded `v1.8.0`** | Measured Reduction |
 | :--- | ---: | ---: | :--- |
-| Raw 3-file pre-edit reads vs **1-call `vibe_orient(autopilot=true)`** | 37,980 tok | **1,031 tok** | **-97.3%** |
-| 4-turn investigation on 50k chat vs **1-turn Autopilot (total billed)** | 203,200 tok | **51,031 tok** | **-74.9%** (**-152,169 tok saved**) |
+| Raw 3-file pre-edit reads vs **1-call `vibe_orient(autopilot=true)`** | 42,610 tok | **1,083 tok** | **-97.5%** |
+| 4-turn investigation on 50k chat vs **1-turn Autopilot (total billed)** | 203,200 tok | **51,083 tok** | **-74.9%** (**-152,117 tok saved**) |
 | 140-line fn surgical edit **OUTPUT** (`symbol+replace` vs **`symbol+sub`**) | 1,596 out tok | **36 out tok** | **-97.7% expensive output tokens** |
 | 140-line fn surgical edit **OUTPUT** (`symbol+replace` vs **`VibeDSL @sub`**) | 1,596 out tok | **24 out tok** | **-98.5% expensive output tokens** |
 | Post-edit 140-line re-slice vs **Incremental Delta Slice Dedup** | 1,791 tok | **152 tok** | **-91.5%** (`±2` changed lines) |
@@ -165,7 +165,7 @@ python benchmarks/run_bench.py /path/to/repo   # Measure Dogflooded on your own 
 
 ## Tests
 
-42 automated unit tests on Ubuntu and Windows CI:
+47 automated unit tests on Ubuntu and Windows CI:
 
 ```bash
 python -m unittest discover -s tests -v

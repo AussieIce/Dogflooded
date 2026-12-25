@@ -285,25 +285,112 @@ def _find_call_sites(
 
 
 # ---------------------------------------------------------------------------
-# 1. Post-Edit Signature-Drift Caller Guard (used by vibe_apply / vibe_edit_and_ship)
+# 1. Post-Edit Signature-Drift Caller Guard (Python AST + Polyglot TS/JS/Go/Rust!)
 # ---------------------------------------------------------------------------
 
+def _extract_polyglot_contracts(path: Path, root: Path, text: str) -> Dict[str, Dict[str, Any]]:
+    """Extract function/method arity contracts for TS/JS, Go, Rust, Ruby, and PHP."""
+    rec = vm.parse_file_symbols(path, root, text=text, allow_node_single=False)
+    if not rec:
+        return {}
+    out: Dict[str, Dict[str, Any]] = {}
+    all_syms: List[Dict[str, Any]] = []
+    for s in rec.get("symbols", []):
+        all_syms.append(s)
+        all_syms.extend(s.get("children", []))
+    for s in all_syms:
+        if s.get("kind") not in ("fn", "async fn", "method", "function", "component"):
+            continue
+        qname = str(s.get("qualname") or s.get("name") or "")
+        st_ln = int(s.get("start", 1))
+        hdr_slice = " ".join(ln.strip() for ln in text.splitlines()[max(0, st_ln - 1) : st_ln + 3])
+        sig = hdr_slice if ("(" in hdr_slice and ")" in hdr_slice) else str(s.get("signature") or "")
+        min_pos = 0
+        max_pos: Optional[int] = None
+        if "(" in sig and ")" in sig:
+            inner = sig.split("(", 1)[1].split(")", 1)[0].strip()
+            if not inner:
+                min_pos, max_pos = 0, 0
+            else:
+                parts = [p.strip() for p in inner.split(",") if p.strip()]
+                if parts and parts[0] in ("self", "&self", "&mut self", "mut self"):
+                    parts = parts[1:]
+                has_rest = any(p.startswith("...") or "..." in p or p.startswith("*") for p in parts)
+                req = sum(
+                    1
+                    for p in parts
+                    if "=" not in p and "?" not in p and not p.startswith("...") and not p.startswith("*")
+                )
+                min_pos = req
+                max_pos = None if has_rest else len(parts)
+        out[qname] = {
+            "name": str(s.get("name") or qname),
+            "qualname": qname,
+            "start": int(s.get("start", 1)),
+            "end": int(s.get("end", 1)),
+            "min_pos": min_pos,
+            "max_pos": max_pos,
+            "has_vararg": max_pos is None,
+            "has_kwarg": True,
+            "req_kwonly": set(),
+            "accepted_kw": set(),
+            "pos_names": [],
+        }
+    return out
+
+
+def _analyze_polyglot_risks(fpath: Path, sym: Dict[str, Any], lines: List[str]) -> List[str]:
+    """Detect concrete bug hazards in TS/JS, Rust, and Go symbol bodies."""
+    ext = fpath.suffix.lower()
+    st = max(1, int(sym.get("start", 1)))
+    en = min(len(lines), int(sym.get("end", st)))
+    body = "\n".join(lines[st - 1 : en])
+    risks: List[str] = []
+    if ext in (".ts", ".tsx", ".js", ".jsx", ".mjs"):
+        if "JSON.parse(" in body and "try" not in body:
+            risks.append("unguarded `JSON.parse()` without try/catch")
+        if re.search(r":\s*any\b|\bas\s+any\b", body):
+            risks.append("TypeScript `any` type escape")
+        if re.search(r"\w+!\.", body):
+            risks.append("non-null `!.` assertion (throws if undefined/null)")
+        if "innerHTML" in body or "dangerouslySetInnerHTML" in body:
+            risks.append("raw HTML injection sink (`innerHTML`)")
+    elif ext == ".rs":
+        unwraps = len(re.findall(r"\.(?:unwrap|expect)\s*\(", body))
+        if unwraps:
+            risks.append(f"{unwraps} `.unwrap()`/`.expect()` panic path(s)")
+        if re.search(r"\bunsafe\s*\{", body):
+            risks.append("`unsafe` block")
+    elif ext == ".go":
+        if re.search(r"\b_\s*(?:,\s*_)*\s*:?=\s*\w+", body):
+            risks.append("ignored return/error value (`_ = ...`)")
+        if "panic(" in body:
+            risks.append("explicit `panic()` call")
+    return risks
+
+
 def check_signature_drift(root: Path, plan: List[Dict[str, Any]]) -> List[str]:
-    """Detect internal callers broken by signature changes or deleted Python functions in `plan`."""
+    """Detect internal callers broken by signature changes or deleted functions across Python, TS/JS, Go, Rust, Ruby & PHP."""
     drifted: List[Tuple[str, str, Optional[Dict[str, Any]], Dict[str, Any]]] = []
     file_overrides: Dict[str, Optional[str]] = {}
+    poly_exts = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".go", ".rs", ".rb", ".php")
 
     for item in plan:
         rel = item.get("rel", "")
         file_overrides[rel] = item.get("final")
-        if not rel.endswith(".py"):
-            continue
         orig_text = item.get("original") or ""
         final_text = item.get("final") or ""
         if not orig_text:
             continue
-        old_c = _extract_py_contracts(orig_text)
-        new_c = _extract_py_contracts(final_text) if final_text else {}
+        if rel.endswith(".py"):
+            old_c = _extract_py_contracts(orig_text)
+            new_c = _extract_py_contracts(final_text) if final_text else {}
+        elif rel.lower().endswith(poly_exts):
+            fp = root / rel
+            old_c = _extract_polyglot_contracts(fp, root, orig_text)
+            new_c = _extract_polyglot_contracts(fp, root, final_text) if final_text else {}
+        else:
+            continue
         for qname, oc in old_c.items():
             if qname.startswith("_") and "." in qname and qname.endswith("__"):
                 continue
@@ -346,6 +433,8 @@ def check_signature_drift(root: Path, plan: List[Dict[str, Any]]) -> List[str]:
                 broken.append("{}:L{}".format(s["file"], s["line"]))
                 continue
             if s["pos_count"] < 0:
+                if nc is not None and nc["min_pos"] > oc["min_pos"]:
+                    broken.append("{}:L{} (arity grew {}->{})".format(s["file"], s["line"], oc["min_pos"], nc["min_pos"]))
                 continue
             bad_reason = ""
             if not s["has_star"] and not s["has_dstar"]:
@@ -536,6 +625,11 @@ def build_grounding_card(root: Path, query: str, budget: int = 450) -> str:
             )
             if py_contract["risks"]:
                 lines_out.append("   edge_cases: {}".format("; ".join(py_contract["risks"])))
+        elif fpath.is_file():
+            flines = (vc.read_text_safe(fpath) or "").splitlines()
+            prisks = _analyze_polyglot_risks(fpath, sym, flines)
+            if prisks:
+                lines_out.append("   edge_cases: {}".format("; ".join(prisks)))
 
         # Callers & test coverage on top 2 picks
         if idx <= 2:

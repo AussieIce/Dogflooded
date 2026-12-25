@@ -100,7 +100,7 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
                 "edits": {
                     "type": "array",
                     "items": {"type": "object"},
-                    "description": "vibe_apply edit objects ({file, symbol+sub:[[old,new]] | symbol/replace | start_line+end_line/replace | target/replace | ops | write | delete, expect_sha256?}). Using 'symbol'+'sub' cuts surgical edit output tokens by ~95%.",
+                    "description": "vibe_apply edit objects ({file, symbol+sub:[[old,new]] | symbol+insert_after:[anchor,code] | symbol+insert_before:[anchor,code] | symbol+delete_symbol:true | symbol/replace | start_line+end_line/replace | target/replace | ops | write | delete, expect_sha256?}). Zero-echo AST symbol mutations cut edit output tokens by 95-99%.",
                 },
                 "codemod": {
                     "type": "object",

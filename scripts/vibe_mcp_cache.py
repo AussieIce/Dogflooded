@@ -235,14 +235,14 @@ def _hot_parse_file_symbols(
         size = int(st.st_size)
         fkey = _norm_key(path)
         rkey = _norm_key(root)
-        tlen = len(text) if text is not None else -1
-        sig = (mtime_ns, size, tlen, rkey)
+        t_sig = hashlib.md5(text.encode("utf-8", "replace")).hexdigest() if text is not None else ""
+        sig = (mtime_ns, size, t_sig, rkey)
         cached = _HOT_FILE_SYMBOLS.get(fkey)
         if cached is not None and cached[0] == sig:
             return copy.deepcopy(cached[1])
     except OSError:
         fkey = ""
-        sig = (0, 0, -1, "")
+        sig = (0, 0, "", "")
 
     rec = _ORIG_PARSE_FILE_SYMBOLS(
         path,

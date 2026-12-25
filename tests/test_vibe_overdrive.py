@@ -1325,8 +1325,155 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
                 fp.write_text(body, encoding="utf-8")
                 rec = vibe_map.parse_file_symbols(fp, root)
                 self.assertIsNotNone(rec, f"failed to parse {fname}")
-                assert rec is not None
                 self.assertGreaterEqual(len(rec["symbols"]), 1, f"0 symbols extracted from {fname}")
+
+    def test_v18_traceback_autopilot_and_caller_ripples(self) -> None:
+        mod = _load_mcp_module()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pricing.py").write_text(
+                "\n".join(
+                    [
+                        "def split_bill(total_cents: int, guests: int) -> int:",
+                        "    fee = 50",
+                        "    per_head = (total_cents + fee) // guests",
+                        "    return per_head",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (root / "checkout.py").write_text(
+                "from pricing import split_bill\n\ndef run_order() -> int:\n    share = split_bill(1200, 0)\n    return share\n",
+                encoding="utf-8",
+            )
+            tb = (
+                "Traceback (most recent call last):\n"
+                '  File "checkout.py", line 4, in run_order\n'
+                "    share = split_bill(1200, 0)\n"
+                '  File "pricing.py", line 3, in split_bill\n'
+                "    per_head = (total_cents + fee) // guests\n"
+                "ZeroDivisionError: integer division or modulo by zero\n"
+            )
+            ap_out, ap_err = mod._handle_vibe_orient({"path": td, "query": tb, "autopilot": True})
+            self.assertFalse(ap_err)
+            self.assertIn("traceback-root-cause", ap_out)
+            self.assertIn("CRASH@L3", ap_out)
+            self.assertIn(">>>    3|", ap_out)
+            self.assertIn("caller_ripples (exact usage):", ap_out)
+            self.assertIn("share = split_bill(1200, 0)", ap_out)
+
+    def test_v18_delete_symbol_and_insert_before_after_dsl(self) -> None:
+        mod = _load_mcp_module()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "service.py").write_text(
+                "\n".join(
+                    [
+                        "def legacy_unused(x: int) -> int:",
+                        "    return x * 999",
+                        "",
+                        "def process_payment(cents: int) -> str:",
+                        "    charged = cents",
+                        "    return f'paid:{charged}'",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            dsl = (
+                "@del_sym service.py::legacy_unused; "
+                '@before service.py::process_payment "    charged = cents" += "    if cents <= 0:\\n        raise ValueError(\'bad\')"; '
+                '@after service.py::process_payment "    charged = cents" += "    charged += 10"'
+            )
+            out, is_err = mod._handle_vibe_ship({"path": td, "action": "dsl", "query": dsl})
+            self.assertFalse(is_err, out)
+            updated = (root / "service.py").read_text(encoding="utf-8")
+            self.assertNotIn("legacy_unused", updated)
+            self.assertIn("if cents <= 0:", updated)
+            self.assertIn("charged += 10", updated)
+
+    def test_v18_auto_pitfall_immunization_recall(self) -> None:
+        mod = _load_mcp_module()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "math_mod.py").write_text("def double(x: int) -> int:\n    return x * 2\n", encoding="utf-8")
+            (root / "tests").mkdir()
+            (root / "tests" / "test_math.py").write_text(
+                "import unittest\nfrom math_mod import double\n"
+                "class T(unittest.TestCase):\n    def test_double(self):\n        self.assertEqual(double(4), 8)\n",
+                encoding="utf-8",
+            )
+            spec_bad = {"edits": [{"file": "math_mod.py", "symbol": "double", "sub": [["x * 2", "x * 5"]]}]}
+            sf = root / "bad.json"
+            sf.write_text(json.dumps(spec_bad), encoding="utf-8")
+            import io as _io
+            import contextlib as _cl
+            with _cl.redirect_stdout(_io.StringIO()):
+                rc = vibe_apply.main(["apply", td, "--spec", str(sf), "--no-ship", "--targeted-tests", "--rollback-on-block", "--no-telemetry"])
+            self.assertNotEqual(rc, 0)
+            self.assertTrue((root / ".vibe" / "AUTO_PITFALLS.jsonl").is_file())
+
+            ap_out, ap_err = mod._handle_vibe_orient({"path": td, "query": "double", "autopilot": True})
+            self.assertFalse(ap_err)
+            self.assertIn("[PAST ROLLBACK on math_mod.py]", ap_out)
+
+    def test_v18_polyglot_ts_rust_go_caller_drift_and_risks(self) -> None:
+        mod = _load_mcp_module()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            orig_ts = "export function parsePayload(raw: string): any {\n  const obj = JSON.parse(raw);\n  return obj!.id;\n}\n"
+            (root / "parser.ts").write_text(orig_ts, encoding="utf-8")
+            (root / "handler.ts").write_text("import { parsePayload } from './parser';\nexport function run(s: string) { return parsePayload(s); }\n", encoding="utf-8")
+            (root / "engine.rs").write_text("pub fn decode(buf: Option<i32>) -> i32 {\n    let v = buf.unwrap();\n    unsafe { v }\n}\n", encoding="utf-8")
+            (root / "store.go").write_text("package main\nfunc Save(k string) {\n    _ = writeDisk(k)\n}\n", encoding="utf-8")
+
+            g_ts, _ = mod._handle_vibe_ship({"path": td, "action": "ground", "query": "parser.ts::parsePayload"})
+            self.assertIn("unguarded `JSON.parse()`", g_ts)
+            self.assertIn("TypeScript `any`", g_ts)
+            self.assertIn("non-null `!.`", g_ts)
+
+            g_rs, _ = mod._handle_vibe_ship({"path": td, "action": "ground", "query": "engine.rs::decode"})
+            self.assertIn(".unwrap()", g_rs)
+            self.assertIn("`unsafe` block", g_rs)
+
+            g_go, _ = mod._handle_vibe_ship({"path": td, "action": "ground", "query": "store.go::Save"})
+            self.assertIn("ignored return/error value", g_go)
+
+            # Check TypeScript caller arity drift warning when required params grow 1 -> 2
+            import vibe_ground
+            warns = vibe_ground.check_signature_drift(
+                root,
+                [
+                    {
+                        "rel": "parser.ts",
+                        "original": orig_ts,
+                        "final": "export function parsePayload(raw: string, schemaVersion: number): any {\n  return JSON.parse(raw);\n}\n",
+                    }
+                ],
+            )
+            self.assertTrue(any("handler.ts:L2" in w for w in warns), f"expected TS drift warning, got {warns}")
+
+    def test_v18_global_mcp_spill_shield_and_wire_decompress(self) -> None:
+        mod = _load_mcp_module()
+        huge = "\n".join([f"scripts/vibe_module_{i % 5}.py: line {i} payload data " + ("x" * 60) for i in range(250)])
+        shielded = mod._apply_global_mcp_shield("vibe_ship", {"action": "diff"}, huge)
+        self.assertLessEqual(len(shielded.encode("utf-8")), 9400)
+        self.assertIn("MCP SPILL-SHIELD", shielded)
+
+        # Bypassed when force_full=True
+        unshielded = mod._apply_global_mcp_shield("vibe_ship", {"action": "diff", "force_full": True}, huge)
+        self.assertEqual(unshielded, huge)
+
+        # Wire alias roundtrip inside VibeDSL
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "pkg" / "sub").mkdir(parents=True)
+            (root / "pkg" / "sub" / "mod.py").write_text("def greet() -> str:\n    return 'hi'\n", encoding="utf-8")
+            prog = "@p1=pkg/sub/\n@sub @p1mod.py::greet \"'hi'\" -> \"'hello'\""
+            _out, is_err = mod._handle_vibe_ship({"path": td, "action": "dsl", "query": prog})
+            self.assertFalse(is_err)
+            self.assertIn("'hello'", (root / "pkg" / "sub" / "mod.py").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

@@ -239,8 +239,19 @@ def _handle_vibe_orient(args: Dict[str, Any]) -> Tuple[str, bool]:
         if not compact_wire:
             ap_argv.append("--no-compact")
         rc, out_s, err_s = _run_engine("vibe_autopilot", ap_argv)
-        return _combine_output(out_s, err_s, "(no autopilot output)"), rc != 0
-
+        ap_text = _combine_output(out_s, err_s, "(no autopilot output)")
+        if rc == 0:
+            try:
+                rkey = _norm_key(Path(path).expanduser().resolve())
+                for ln in ap_text.splitlines():
+                    if ln.startswith("=== ") and "| verbatim" in ln and "sha256=" in ln:
+                        hdr_id = ln.split(" [", 1)[0]
+                        sha12 = _extract_hdr_sha12(ln)
+                        if sha12:
+                            _record_session_dedup(f"{rkey}|SLICE_FULL|{hdr_id}", sha12)
+            except OSError:
+                pass
+        return ap_text, rc != 0
     target_p = Path(path).expanduser().resolve()
     orient_ckey: Optional[Tuple[str, str]] = None
     orient_fp = ""
@@ -1126,6 +1137,60 @@ TOOL_HANDLERS: Dict[str, Callable[[Dict[str, Any]], Tuple[str, bool]]] = {
     "vibe_ship": _handle_vibe_ship,
 }
 
+
+def _apply_global_mcp_shield(tool_name: str, tool_args: Dict[str, Any], text: str) -> str:
+    """Keep MCP tool responses safely under the 10,240-byte host disk-spill ceiling."""
+    if not text:
+        return text
+    try:
+        max_bytes = int(os.environ.get("VIBE_MCP_MAX_BYTES", "9400"))
+    except ValueError:
+        max_bytes = 9400
+    if max_bytes <= 0:
+        return text
+    if _as_bool(tool_args.get("force_full"), False):
+        return text
+    if tool_name == "vibe_slice" and _as_bool(tool_args.get("raw_unredacted"), False):
+        raw_t = tool_args.get("targets")
+        if isinstance(raw_t, str) or (isinstance(raw_t, list) and len(raw_t) <= 1):
+            return text
+
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+
+    # Pass 1: Try lossless @pN=... path-prefix wire compaction before truncating
+    if not _as_bool(tool_args.get("raw_unredacted"), False):
+        try:
+            vsp = _get_module("vibe_split")
+            comp_txt, _ = vsp.compact_wire(text, min_savings=25)
+            if len(comp_txt.encode("utf-8")) <= max_bytes:
+                return comp_txt
+            text = comp_txt
+        except Exception:
+            pass
+
+    lines = text.splitlines()
+    footer = lines.pop() if (lines and lines[-1].startswith("[vibe:")) else ""
+    notice = "[MCP SPILL-SHIELD: response capped at ~{:,}B to prevent >10KB host disk spill; pass force_full=true or slice narrower targets]".format(
+        max_bytes
+    )
+    reserve = len(notice.encode("utf-8")) + (len(footer.encode("utf-8")) + 2 if footer else 2) + 8
+    budget_b = max(512, max_bytes - reserve)
+
+    kept: List[str] = []
+    used_b = 0
+    for ln in lines:
+        lb = len(ln.encode("utf-8")) + 1
+        if used_b + lb > budget_b and kept:
+            break
+        kept.append(ln)
+        used_b += lb
+
+    kept.append(notice)
+    if footer:
+        kept.append(footer)
+    return "\n".join(kept)
 # TOOL_DEFINITIONS imported from scripts/vibe_mcp_schemas.py
 
 
@@ -1291,6 +1356,8 @@ class MCPServer:
                 tb = traceback.format_exc(limit=3).strip()
                 text = "Internal tool error in {}: {}\n{}".format(tool_name, exc, tb)
                 is_err = True
+            if not is_err:
+                text = _apply_global_mcp_shield(tool_name, tool_args, text)
 
             self._send_result(
                 req_id,
@@ -1300,7 +1367,6 @@ class MCPServer:
                 },
             )
             return
-
         self._send_error(req_id, -32601, "Method not found: {}".format(method))
 
     def serve_forever(self) -> int:

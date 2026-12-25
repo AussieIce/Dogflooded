@@ -276,14 +276,120 @@ def _apply_symbol_sub(
     return _apply_line_span_replace(content, s_ln, e_ln, span_text, expect_sha256=expect_sha256)
 
 
+def _locate_unique_symbol(
+    fpath: Path,
+    root_resolved: Path,
+    content: str,
+    symbol_name: str,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    if not isinstance(symbol_name, str) or not symbol_name.strip():
+        return None, "symbol must be a non-empty string"
+    try:
+        import vibe_slice as _vs
+    except ImportError as exc:
+        return None, "vibe_slice unavailable for symbol patching: {}".format(exc)
+    norm_text = content.replace("\r\n", "\n")
+    matches, available = _vs.find_symbol_in_file(fpath, root_resolved, norm_text, symbol_name.strip())
+    if not matches:
+        hint = ", ".join(available[:8]) if available else "no symbols parsed"
+        return None, "symbol {!r} not found (available: {})".format(symbol_name, hint)
+    if len(matches) > 1:
+        spans = ", ".join("{}[L{}-{}]".format(m.get("qualname"), m.get("start"), m.get("end")) for m in matches[:5])
+        return None, "ambiguous symbol {!r} ({} matches: {})".format(symbol_name, len(matches), spans)
+    return matches[0], None
+
+
+def _apply_symbol_delete(
+    fpath: Path,
+    root_resolved: Path,
+    content: str,
+    symbol_name: str,
+    expect_sha256: Optional[str] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Delete an entire AST symbol cleanly by line span (-99% output tokens vs echoing target)."""
+    sym, err = _locate_unique_symbol(fpath, root_resolved, content, symbol_name)
+    if err is not None or sym is None:
+        return None, err
+    s_ln, e_ln = int(sym["start"]), int(sym["end"])
+    if expect_sha256 is not None:
+        _, sha_err = _apply_line_span_replace(content, s_ln, e_ln, "", expect_sha256=expect_sha256)
+        if sha_err is not None:
+            return None, sha_err
+    norm_lines = content.replace("\r\n", "\n").splitlines()
+    if e_ln < len(norm_lines) and not norm_lines[e_ln].strip():
+        e_ln += 1
+    return _apply_line_span_replace(content, s_ln, e_ln, "")
+
+
+def _apply_symbol_insert(
+    fpath: Path,
+    root_resolved: Path,
+    content: str,
+    symbol_name: str,
+    spec: Any,
+    after: bool,
+    expect_sha256: Optional[str] = None,
+) -> Tuple[Optional[str], Optional[str]]:
+    """Insert code immediately before or after an anchor snippet strictly inside an AST symbol."""
+    sym, err = _locate_unique_symbol(fpath, root_resolved, content, symbol_name)
+    if err is not None or sym is None:
+        return None, err
+    if isinstance(spec, (list, tuple)) and len(spec) == 2 and isinstance(spec[0], str) and isinstance(spec[1], str):
+        pairs = [(spec[0], spec[1])]
+    elif isinstance(spec, list) and spec and all(isinstance(x, (list, tuple)) and len(x) >= 2 for x in spec):
+        pairs = [(str(x[0]), str(x[1])) for x in spec]
+    elif isinstance(spec, dict) and isinstance(spec.get("anchor"), str) and isinstance(spec.get("code"), str):
+        pairs = [(spec["anchor"], spec["code"])]
+    else:
+        key_n = "insert_after" if after else "insert_before"
+        return None, f"'{key_n}' must be [anchor, code] or {{anchor, code}}"
+
+    subs: List[List[str]] = []
+    for anchor, code in pairs:
+        if not anchor:
+            return None, "insert anchor must be non-empty"
+        joiner = "" if (anchor.endswith("\n") or code.startswith("\n")) else "\n"
+        combined = (anchor + joiner + code) if after else (code + ("" if code.endswith("\n") else "\n") + anchor)
+        subs.append([anchor, combined])
+    return _apply_symbol_sub(fpath, root_resolved, content, symbol_name, subs, expect_sha256=expect_sha256)
+
+
 def _apply_single_op_dict(
     fpath: Path,
     root_resolved: Path,
     content: str,
     op: Dict[str, Any],
 ) -> Tuple[Optional[str], Optional[str]]:
-    """Dispatch a single edit dict (symbol+sub, symbol+replace, start_line/end_line, or target/replace)."""
+    """Dispatch a single edit dict (symbol+sub/insert/delete/replace, start_line/end_line, or target/replace)."""
     if "symbol" in op:
+        if op.get("delete_symbol"):
+            return _apply_symbol_delete(
+                fpath,
+                root_resolved,
+                content,
+                op["symbol"],
+                expect_sha256=op.get("expect_sha256"),
+            )
+        if "insert_after" in op:
+            return _apply_symbol_insert(
+                fpath,
+                root_resolved,
+                content,
+                op["symbol"],
+                op["insert_after"],
+                after=True,
+                expect_sha256=op.get("expect_sha256"),
+            )
+        if "insert_before" in op:
+            return _apply_symbol_insert(
+                fpath,
+                root_resolved,
+                content,
+                op["symbol"],
+                op["insert_before"],
+                after=False,
+                expect_sha256=op.get("expect_sha256"),
+            )
         if "sub" in op:
             return _apply_symbol_sub(
                 fpath,
@@ -294,7 +400,7 @@ def _apply_single_op_dict(
                 expect_sha256=op.get("expect_sha256"),
             )
         if "replace" not in op:
-            return None, "'symbol' edit requires either 'sub' or 'replace'"
+            return None, "'symbol' edit requires one of 'sub', 'insert_after', 'insert_before', 'delete_symbol', or 'replace'"
         return _apply_symbol_replace(
             fpath,
             root_resolved,
@@ -315,8 +421,7 @@ def _apply_single_op_dict(
         )
     if "target" in op and "replace" in op:
         return _apply_single_replace(content, op["target"], op["replace"], bool(op.get("all", False)))
-    return None, "requires ('symbol' + 'sub'|'replace'), ('start_line' + 'end_line' + 'replace'), or ('target' + 'replace')"
-
+    return None, "requires ('symbol' + mutation), ('start_line' + 'end_line' + 'replace'), or ('target' + 'replace')"
 def _apply_single_replace(
     content: str,
     target: str,
@@ -1015,7 +1120,15 @@ def cmd_apply(args: argparse.Namespace) -> int:
                     lines[0] = "# VIBE APPLY: {} [ROLLED BACK — targeted tests FAILED | {:.2f}s]".format(
                         repo_name, time.monotonic() - t0
                     )
+                    vibe_autopilot.record_auto_pitfall(target_dir, t_rels, t_summary)
         except Exception as exc:
+            lines.append("- targeted_tests: SKIP ({})".format(exc))
+    if rolled_back:
+        try:
+            import vibe_autopilot as _vap
+            _vap.record_auto_pitfall(target_dir, [it["rel"] for it in plan], ship_summary or "ship gate BLOCKED")
+        except Exception:
+            pass
             lines.append("- targeted_tests: SKIP ({})".format(exc))
     # Enforce strict token budget
     report = "\n".join(lines)

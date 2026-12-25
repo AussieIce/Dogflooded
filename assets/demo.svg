@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 420" width="820" height="420" role="img" aria-label="Dogflooded Terminal Demo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 440" width="820" height="440" role="img" aria-label="Dogflooded v1.7.0 Terminal Demo">
   <defs>
     <style>
       .bg { fill: #0d1117; }
@@ -19,66 +19,68 @@
       .l2 { animation-delay: 0.7s; }
       .l3 { animation-delay: 1.2s; }
       .l4 { animation-delay: 1.6s; }
-      .l5 { animation-delay: 2.0s; }
-      .l6 { animation-delay: 2.8s; }
-      .l7 { animation-delay: 3.4s; }
-      .l8 { animation-delay: 4.0s; }
-      .l9 { animation-delay: 4.8s; }
-      .l10 { animation-delay: 5.4s; }
-      .l11 { animation-delay: 6.0s; }
-      .l12 { animation-delay: 6.6s; }
+      .l6 { animation-delay: 2.3s; }
+      .l7 { animation-delay: 2.9s; }
+      .l9 { animation-delay: 3.6s; }
+      .l10 { animation-delay: 4.2s; }
+      .l11 { animation-delay: 4.8s; }
+      .l12 { animation-delay: 5.5s; }
     </style>
   </defs>
 
-  <rect x="1" y="1" width="818" height="418" rx="10" class="bg"/>
+  <rect x="1" y="1" width="818" height="438" rx="10" class="bg"/>
   <path d="M1,11 Q1,1 11,1 L809,1 Q819,1 819,11 L819,34 L1,34 Z" class="bar"/>
-  <rect x="1" y="1" width="818" height="418" rx="10" class="border"/>
+  <rect x="1" y="1" width="818" height="438" rx="10" class="border"/>
 
   <!-- Window controls -->
   <circle cx="20" cy="18" r="5.5" fill="#ff5f56"/>
   <circle cx="38" cy="18" r="5.5" fill="#ffbd2e"/>
   <circle cx="56" cy="18" r="5.5" fill="#27c93f"/>
-  <text x="410" y="22" text-anchor="middle" class="title">dogflooded — local zero-dependency MCP server (Python 3.10+ stdlib)</text>
+  <text x="410" y="22" text-anchor="middle" class="title">dogflooded v1.7.0 — zero-dependency MCP token shield &amp; AST answer grounding</text>
 
   <!-- Step 1: Skeleton AST slice -->
   <g class="line l1">
-    <text x="20" y="64" class="mono"><tspan class="prompt">$</tspan> <tspan class="cmd">dogflooded-cli slice engine.py::process_catalog --skeleton --minify</tspan></text>
+    <text x="20" y="62" class="mono"><tspan class="prompt">$</tspan> <tspan class="cmd">dogflooded-cli slice engine.py::process_catalog --skeleton --minify</tspan></text>
   </g>
   <g class="line l2">
-    <text x="20" y="88" class="mono cyan">=== engine.py::process_catalog [L1-188 | sha256=ce68a6a9df01] ===</text>
+    <text x="20" y="84" class="mono cyan">=== engine.py::process_catalog [L1-188 | sha256=ce68a6a9df01] ===</text>
   </g>
   <g class="line l3">
-    <text x="20" y="108" class="mono cmd">  1| def process_catalog(key: str, scale: int = 1) -&gt; tuple:</text>
-    <text x="20" y="126" class="mono cmd">  2|     catalog = { "ENTRY_000": ("#112233", "#445566", 0, 0),</text>
-    <text x="20" y="144" class="mono amber">  4|         ... # [178 literal lines L4-181 folded; slice engine.py:2-182 to expand]</text>
-    <text x="20" y="162" class="mono cmd">182|     }</text>
-    <text x="20" y="180" class="mono cmd">183|     item = catalog.get(key);  return (item[0], item[2] * scale)</text>
+    <text x="20" y="104" class="mono cmd">1|def process_catalog(key: str, scale: int = 1) -&gt; tuple:</text>
+    <text x="20" y="122" class="mono amber">4| ... # [178 literal lines L4-181 folded; slice engine.py:2-182 to expand]</text>
+    <text x="20" y="140" class="mono cmd">183| item = catalog.get(key);  return (item[0], item[2] * scale)</text>
   </g>
   <g class="line l4">
-    <text x="20" y="204" class="mono green">[vibe: ~135 tok vs ~2,831 full slice (-95.2%) | ~3,559 whole file (-96.2%)]</text>
+    <text x="20" y="162" class="mono green">[vibe: ~135 tok vs ~2,831 full slice (-95.2%) | ~3,559 whole file (-96.2%)]</text>
   </g>
 
-  <!-- Step 2: Session SHA-256 dedup -->
+  <!-- Step 2: Cross-flag SHA-256 session dedup + Spill-Guard -->
   <g class="line l6">
-    <text x="20" y="238" class="mono"><tspan class="prompt">$</tspan> <tspan class="cmd">vibe_slice(targets=["engine.py::process_catalog"])</tspan> <tspan class="muted"># repeat lookup in same session</tspan></text>
+    <text x="20" y="194" class="mono"><tspan class="prompt">$</tspan> <tspan class="cmd">vibe_slice(targets=["vibe_mcp_server.py"], signatures_only=true)</tspan> <tspan class="muted"># 1,246L API scan</tspan></text>
   </g>
   <g class="line l7">
-    <text x="20" y="260" class="mono cyan">=== engine.py::process_catalog [L1-188 | sha256=ce68a6a9df01] ===</text>
-    <text x="20" y="278" class="mono purple">[ALREADY IN SESSION CONTEXT: ce68a6a9df01 (-2,772 tok); force_full=true]</text>
+    <text x="20" y="216" class="mono purple">[vibe: ~812 tok vs ~12,827 raw (-93.7%) | repeat/subsumed dedup: ~69 tok (-99.5%)]</text>
   </g>
 
-  <!-- Step 3: Zero-target AST symbol edit -->
+  <!-- Step 3: 1-shot AST Answer Grounding & Caller Contract Guard -->
   <g class="line l9">
-    <text x="20" y="312" class="mono"><tspan class="prompt">$</tspan> <tspan class="cmd">vibe_edit_and_ship(symbol="process_catalog", expect_sha256="ce68a6a9df01", replace=...)</tspan></text>
+    <text x="20" y="250" class="mono"><tspan class="prompt">$</tspan> <tspan class="cmd">vibe_ship(action="ground", query="vibe_common.py::compute_savings")</tspan></text>
   </g>
   <g class="line l10">
-    <text x="20" y="334" class="mono green">✓ Applied atomic AST symbol edit (0 lines of old target echoed → -49.7% output tokens)</text>
+    <text x="20" y="272" class="mono cyan">1. compute_savings [cite: scripts/vibe_common.py:L331-L344]  pos_args=2..2 | callers: 3</text>
+    <text x="20" y="290" class="mono green">✓ Grounded in 128 tok vs 17,723 raw (-99.3%) · verify_answer catches hallucinated lines/arity</text>
+  </g>
+
+  <!-- Step 4: Zero-target AST symbol edit -->
+  <g class="line l11">
+    <text x="20" y="324" class="mono"><tspan class="prompt">$</tspan> <tspan class="cmd">vibe_edit_and_ship(symbol="process_catalog", expect_sha256="ce68a6a9df01", replace=...)</tspan></text>
+    <text x="20" y="346" class="mono green">✓ Atomic AST edit (-49.7% output tok) + caller signature-drift guard + 38/38 tests PASS</text>
   </g>
 
   <!-- Footer -->
   <g class="line l12">
-    <line x1="20" y1="358" x2="800" y2="358" stroke="#30363d" stroke-width="1"/>
-    <text x="20" y="382" class="mono muted">Reproduce live on any repo:  <tspan class="cmd">python benchmarks/run_bench.py /path/to/repo</tspan></text>
-    <text x="20" y="402" class="mono muted">Free &amp; MIT Open Source · Zero dependencies · Works with Claude Code, Codex, Cursor, Antigravity</text>
+    <line x1="20" y1="374" x2="800" y2="374" stroke="#30363d" stroke-width="1"/>
+    <text x="20" y="398" class="mono muted">Reproduce all 5 benchmarks live:  <tspan class="cmd">python benchmarks/run_bench.py</tspan></text>
+    <text x="20" y="418" class="mono muted">Free &amp; MIT Open Source · Zero dependencies · Claude Code · Codex · Cursor · Antigravity</text>
   </g>
 </svg>

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dogflooded"
-version = "1.6.0"
-description = "Local zero-dependency MCP server and Python/Node code-intelligence toolkit for AST slicing, session SHA-256 read dedup, and zero-target symbol edits."
+version = "1.7.0"
+description = "Local zero-dependency MCP server and Python/Node code-intelligence toolkit for AST slicing, session SHA-256 read dedup, zero-target symbol edits, connected-app output compression, and AST answer grounding."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"

@@ -546,7 +546,7 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
                 {"root": td, "targets": ["renderer.py::render_badge"], "raw_unredacted": True, "force_full": True}
             )
             skel_out, err2 = mod._handle_vibe_slice(
-                {"root": td, "targets": ["renderer.py::render_badge"], "skeleton": True, "raw_unredacted": True}
+                {"root": td, "targets": ["renderer.py::render_badge"], "skeleton": True, "raw_unredacted": True, "force_full": True}
             )
             self.assertFalse(err1)
             self.assertFalse(err2)
@@ -967,6 +967,180 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
         self.assertIn('button "Pay"', c_out)
         self.assertIn("base64 omitted", c_out)
         self.assertEqual(vibe_run.detect_mode("playwright screenshot https://example.com"), "chrome")
+
+    def test_v17_signatures_only_and_cross_flag_subsumption(self) -> None:
+        mod = _load_mcp_module()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            code = "\n".join(
+                [
+                    'def compute_price(qty: int, unit_cents: int = 100) -> int:',
+                    '    """Compute total price in cents with bulk discount."""',
+                    "    subtotal = qty * unit_cents",
+                    "    for step in range(40):",
+                    "        subtotal += step * 0",
+                    "    if qty >= 10:",
+                    "        return int(subtotal * 0.9)",
+                    "    return subtotal",
+                ]
+                + [f"CONST_{i} = {i}" for i in range(60)]
+            )
+            (root / "billing.py").write_text(code, encoding="utf-8")
+
+            mod._SESSION_SENT_HASHES.clear()
+            mod._SESSION_SENT_TS.clear()
+            sig_out, sig_err = mod._handle_vibe_slice(
+                {"root": td, "targets": ["billing.py::compute_price"], "signatures_only": True}
+            )
+            self.assertFalse(sig_err)
+            self.assertIn("compute_price(qty:int, unit_cents:int=?)->int", sig_out)
+            self.assertIn("Compute total price in cents", sig_out)
+            self.assertNotIn("subtotal = qty * unit_cents", sig_out)
+
+            mod._SESSION_SENT_HASHES.clear()
+            mod._SESSION_SENT_TS.clear()
+            full_out, full_err = mod._handle_vibe_slice(
+                {"root": td, "targets": ["billing.py::compute_price"], "raw_unredacted": True}
+            )
+            self.assertFalse(full_err)
+            self.assertNotIn("ALREADY IN SESSION CONTEXT", full_out)
+
+            sub_out, sub_err = mod._handle_vibe_slice(
+                {"root": td, "targets": ["billing.py::compute_price"], "skeleton": True, "minify": True}
+            )
+            self.assertFalse(sub_err)
+            self.assertIn("ALREADY IN SESSION CONTEXT", sub_out)
+
+    def test_v17_mcp_spill_guard_defers_without_poisoning_dedup(self) -> None:
+        mod = _load_mcp_module()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fns = []
+            for k in range(1, 5):
+                body = "\n".join([f"    acc_{i} = x + {i} * {k} + (x // 2)" for i in range(55)])
+                fns.append(f"def worker_{k}(x: int) -> int:\n{body}\n    return acc_0\n")
+            (root / "heavy.py").write_text("\n".join(fns), encoding="utf-8")
+
+            mod._SESSION_SENT_HASHES.clear()
+            mod._SESSION_SENT_TS.clear()
+            out, is_err = mod._handle_vibe_slice(
+                {
+                    "root": td,
+                    "targets": [f"heavy.py::worker_{k}" for k in range(1, 5)],
+                    "budget": 650,
+                }
+            )
+            self.assertFalse(is_err)
+            self.assertIn("DEFERRED BY SPILL-GUARD", out)
+
+            w4_out, w4_err = mod._handle_vibe_slice(
+                {"root": td, "targets": ["heavy.py::worker_4"]}
+            )
+            self.assertFalse(w4_err)
+            self.assertIn("def worker_4", w4_out)
+            self.assertNotIn("ALREADY IN SESSION CONTEXT", w4_out)
+
+    def test_v17_multi_span_top_to_bottom_and_caller_contract_warn(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = "\n".join(
+                [
+                    "def add_tax(amount: int) -> int:",
+                    "    return int(amount * 1.1)",
+                    "",
+                    "def checkout() -> int:",
+                    "    return add_tax(100)",
+                    "",
+                    "FOOTER = 'v1'",
+                ]
+            )
+            (root / "shop.py").write_text(src, encoding="utf-8")
+
+            spec = {
+                "edits": [
+                    {
+                        "file": "shop.py",
+                        "start_line": 1,
+                        "end_line": 2,
+                        "replace": "def add_tax(amount: int, tax_rate: float) -> int:\n    rate = tax_rate\n    return int(amount * (1.0 + rate))",
+                    },
+                    {
+                        "file": "shop.py",
+                        "start_line": 7,
+                        "end_line": 7,
+                        "replace": "FOOTER = 'v2'",
+                    },
+                ]
+            }
+            spec_file = root / "spec.json"
+            spec_file.write_text(json.dumps(spec), encoding="utf-8")
+
+            import io as _io
+            import contextlib as _cl
+
+            buf = _io.StringIO()
+            with _cl.redirect_stdout(buf):
+                rc = vibe_apply.main(["apply", td, "--spec", str(spec_file), "--no-ship", "--no-telemetry"])
+            self.assertEqual(rc, 0)
+            updated = (root / "shop.py").read_text(encoding="utf-8")
+            self.assertIn("FOOTER = 'v2'", updated)
+            self.assertIn("def checkout() -> int:", updated)
+            report = buf.getvalue()
+            self.assertIn("contract_warn:", report)
+            self.assertIn("add_tax", report)
+
+    def test_v17_answer_grounding_and_fact_checker(self) -> None:
+        mod = _load_mcp_module()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "auth.py").write_text(
+                "\n".join(
+                    [
+                        "def verify_token(token: str, strict: bool = True, cache=[]) -> Optional[dict]:",
+                        '    """Verify JWT signature and return claims or None."""',
+                        "    if not token:",
+                        "        return None",
+                        "    try:",
+                        "        return {'sub': token}",
+                        "    except Exception:",
+                        "        pass",
+                    ]
+                ),
+                encoding="utf-8",
+            )
+            (root / "api.py").write_text(
+                "from auth import verify_token\n\ndef handle(req):\n    return verify_token(req)\n",
+                encoding="utf-8",
+            )
+
+            g_out, g_err = mod._handle_vibe_ship(
+                {"path": td, "action": "ground", "query": "verify_token"}
+            )
+            self.assertFalse(g_err)
+            self.assertIn("auth.py:L1-L8", g_out)
+            self.assertIn("api.py:L4", g_out)
+            self.assertIn("mutable default arg", g_out)
+            self.assertIn("NO DIRECT TEST FOUND", g_out)
+
+            bad_draft = (
+                "Great question! In `ghost.py:L12` and `auth.py:L99`, calling "
+                "`verify_token()` with zero arguments validates the user."
+            )
+            v_out, v_err = mod._handle_vibe_ship(
+                {"path": td, "action": "verify_answer", "query": bad_draft}
+            )
+            self.assertFalse(v_err)
+            self.assertIn("FAIL", v_out)
+            self.assertIn("[HALLUCINATED FILE]", v_out)
+            self.assertIn("[OUT-OF-RANGE LINE]", v_out)
+            self.assertIn("[ARITY MISMATCH]", v_out)
+            self.assertIn("[STYLE BLOAT]", v_out)
+
+            good_draft = "Token validation runs in `auth.py:L1-L8` via `verify_token(req)` called from `api.py:L4`."
+            ok_out, _ = mod._handle_vibe_ship(
+                {"path": td, "action": "verify_answer", "query": good_draft}
+            )
+            self.assertIn("ANSWER VERIFICATION: PASS", ok_out)
 
 
 if __name__ == "__main__":

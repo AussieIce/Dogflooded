@@ -694,6 +694,94 @@ def _suggest_names(query: str, available: List[str]) -> str:
 # CLI Entry Point
 # ---------------------------------------------------------------------------
 
+def _extract_py_doclines(text: str) -> Dict[Tuple[str, int], str]:
+    """Map (qualname, lineno) -> 1-line summary docstring for Python classes/functions."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return {}
+    docs: Dict[Tuple[str, int], str] = {}
+
+    def _walk(body: List[ast.stmt], prefix: str = "") -> None:
+        for node in body:
+            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                qname = "{}.{}".format(prefix, node.name) if prefix else node.name
+                raw_doc = ast.get_docstring(node) or ""
+                if raw_doc.strip():
+                    first = raw_doc.strip().splitlines()[0].strip()
+                    if len(first) > 96:
+                        first = first[:93] + "..."
+                    docs[(qname, int(getattr(node, "lineno", 0)))] = first
+                if isinstance(node, ast.ClassDef):
+                    _walk(node.body, qname)
+
+    _walk(tree.body)
+    return docs
+
+
+def _render_signatures_block(
+    fpath: Path,
+    root_dir: Path,
+    text: str,
+    lines: List[str],
+    rel: str,
+    target_syms: Optional[List[Dict[str, Any]]] = None,
+    line_span: Optional[Tuple[int, int]] = None,
+    hdr_label: str = "",
+) -> str:
+    """Render ultra-compact AST typed signatures + line ranges + 1-line docstrings."""
+    rec = vm.parse_file_symbols(fpath, root_dir, text=text) or {}
+    py_docs = _extract_py_doclines(text) if fpath.suffix.lower() == ".py" else {}
+
+    items: List[Tuple[int, Dict[str, Any]]] = []
+    if target_syms is not None:
+        for s in target_syms:
+            items.append((0, s))
+            for ch in s.get("children", []):
+                items.append((1, ch))
+    else:
+        for s in rec.get("symbols", []):
+            s_st, s_en = int(s.get("start", 1)), int(s.get("end", 1))
+            if line_span is not None and (s_en < line_span[0] or s_st > line_span[1]):
+                continue
+            items.append((0, s))
+            for ch in s.get("children", []):
+                c_st, c_en = int(ch.get("start", 1)), int(ch.get("end", 1))
+                if line_span is not None and (c_en < line_span[0] or c_st > line_span[1]):
+                    continue
+                items.append((1, ch))
+
+    if line_span is not None:
+        sha12 = _span_sha12(lines, line_span[0], min(len(lines), line_span[1]))
+    elif target_syms and len(target_syms) == 1:
+        sha12 = _span_sha12(lines, int(target_syms[0]["start"]), int(target_syms[0]["end"]))
+    else:
+        sha12 = _span_sha12(lines, 1, max(1, len(lines)))
+
+    title = hdr_label or rel
+    hdr = "=== {} [signatures | {} syms | sha256={}] ===".format(title, len(items), sha12)
+    if not items:
+        return hdr + "\n  (0 AST symbols in range)"
+
+    body: List[str] = [hdr]
+    for depth, s in items:
+        st, en = int(s.get("start", 1)), int(s.get("end", 1))
+        kind = str(s.get("kind") or "sym")
+        qname = str(s.get("qualname") or s.get("name") or "?")
+        sname = str(s.get("name") or qname)
+        sig = str(s.get("signature") or sname)
+        if sig.startswith("("):
+            sig = "{}{}".format(sname if depth > 0 else qname, sig)
+        ret = str(s.get("returns") or "")
+        if ret and "->" not in sig:
+            sig = "{}->{}".format(sig, ret)
+        doc = py_docs.get((qname, st), "")
+        doc_sfx = "  # {}".format(doc) if doc else ""
+        indent = "    " if depth > 0 else "  "
+        body.append("{}L{}-{} {} {}{}".format(indent, st, en, kind, sig, doc_sfx))
+    return "\n".join(body)
+
+
 def build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="vibe_slice.py",
@@ -717,6 +805,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--skeleton",
         action="store_true",
         help="Fold large multi-line data literals (>=10 lines) while keeping all signatures, control flow, and calls",
+    )
+    p.add_argument(
+        "--signatures",
+        action="store_true",
+        help="Emit compact AST typed signatures, line ranges, and 1-line docstrings without function bodies",
     )
     p.add_argument(
         "--raw-unredacted",
@@ -819,12 +912,25 @@ def main(argv: Optional[List[str]] = None) -> int:
                 live_matches, _ = find_symbol_in_file(fpath, root_dir, text, sym["qualname"])
                 active_sym = live_matches[0] if live_matches else sym
                 _maybe_imports(fpath, text, lines, rel)
-                s = max(1, active_sym["start"] - pad)
-                e = min(len(lines), active_sym["end"] + pad)
-                pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e), rel=rel)
-                sha12 = _span_sha12(lines, active_sym["start"], active_sym["end"])
-                hdr = "=== {}::{} [L{}-{} | sha256={}] ===".format(rel, active_sym["qualname"], active_sym["start"], active_sym["end"], sha12)
-                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton), compact=args.minify)))
+                if args.signatures:
+                    out_blocks.append(
+                        _render_signatures_block(
+                            fpath,
+                            root_dir,
+                            text,
+                            lines,
+                            rel,
+                            target_syms=[active_sym],
+                            hdr_label="{}::{}".format(rel, active_sym["qualname"]),
+                        )
+                    )
+                else:
+                    s = max(1, active_sym["start"] - pad)
+                    e = min(len(lines), active_sym["end"] + pad)
+                    pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e), rel=rel)
+                    sha12 = _span_sha12(lines, active_sym["start"], active_sym["end"])
+                    hdr = "=== {}::{} [L{}-{} | sha256={}] ===".format(rel, active_sym["qualname"], active_sym["start"], active_sym["end"], sha12)
+                    out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton), compact=args.minify)))
             if len(hits) > 3:
                 others = ", ".join(
                     "{}::{}[L{}]".format(vc.rel_posix(p, root_dir), s["qualname"], s["start"])
@@ -855,12 +961,25 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if mode == "line_range":
             req_s, req_e = parsed["start"], parsed["end"]
-            s = max(1, req_s - pad)
-            e = min(len(lines), req_e + pad)
-            pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e), rel=rel)
-            sha12 = _span_sha12(lines, req_s, min(len(lines), req_e))
-            hdr = "=== {} [L{}-{} of {} | sha256={}] ===".format(rel, req_s, req_e, len(lines), sha12)
-            out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton), compact=args.minify)))
+            if args.signatures:
+                out_blocks.append(
+                    _render_signatures_block(
+                        fpath,
+                        root_dir,
+                        text,
+                        lines,
+                        rel,
+                        line_span=(req_s, req_e),
+                        hdr_label="{} [L{}-{}]".format(rel, req_s, req_e),
+                    )
+                )
+            else:
+                s = max(1, req_s - pad)
+                e = min(len(lines), req_e + pad)
+                pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e), rel=rel)
+                sha12 = _span_sha12(lines, req_s, min(len(lines), req_e))
+                hdr = "=== {} [L{}-{} of {} | sha256={}] ===".format(rel, req_s, req_e, len(lines), sha12)
+                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton), compact=args.minify)))
 
         elif mode == "file_symbol":
             sym_query = parsed["symbol"]
@@ -873,17 +992,32 @@ def main(argv: Optional[List[str]] = None) -> int:
                 )
                 had_error = True
                 continue
-            for sym in matches[:3]:
-                s = max(1, sym["start"] - pad)
-                e = min(len(lines), sym["end"] + pad)
-                pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e), rel=rel)
-                sha12 = _span_sha12(lines, sym["start"], sym["end"])
-                hdr = "=== {}::{} [L{}-{} | sha256={}] ===".format(rel, sym["qualname"], sym["start"], sym["end"], sha12)
-                out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton), compact=args.minify)))
+            if args.signatures:
+                for sym in matches[:3]:
+                    out_blocks.append(
+                        _render_signatures_block(
+                            fpath,
+                            root_dir,
+                            text,
+                            lines,
+                            rel,
+                            target_syms=[sym],
+                            hdr_label="{}::{}".format(rel, sym["qualname"]),
+                        )
+                    )
+            else:
+                for sym in matches[:3]:
+                    s = max(1, sym["start"] - pad)
+                    e = min(len(lines), sym["end"] + pad)
+                    pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, s, e), rel=rel)
+                    sha12 = _span_sha12(lines, sym["start"], sym["end"])
+                    hdr = "=== {}::{} [L{}-{} | sha256={}] ===".format(rel, sym["qualname"], sym["start"], sym["end"], sha12)
+                    out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=(args.minify or args.skeleton), compact=args.minify)))
 
         else:
-            # Whole file target: full file if small, otherwise compact outline + head/tail preview
-            if len(lines) <= max_lines:
+            if args.signatures:
+                out_blocks.append(_render_signatures_block(fpath, root_dir, text, lines, rel))
+            elif len(lines) <= max_lines:
                 pairs = _prepare_pairs(fpath, text, lines, vc.safe_slice_lines(lines, 1, len(lines)))
                 hdr = "=== {} ({}L) ===".format(rel, len(lines))
                 out_blocks.append("\n".join([hdr] + _format_numbered(pairs, max_lines, mark_gaps=args.minify, compact=args.minify)))
@@ -946,6 +1080,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         extra_parts.append("minified")
     if args.skeleton:
         extra_parts.append("skeleton")
+    if args.signatures:
+        extra_parts.append("signatures")
     if guard_stats.get("redacted", 0) > 0:
         extra_parts.append("redacted={}".format(guard_stats["redacted"]))
     if guard_stats.get("injections", 0) > 0:

@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Dict, List, Optional, Set, Tuple
 
 SERVER_NAME = "dogflooded"
-SERVER_VERSION = "1.6.0"
+SERVER_VERSION = "1.7.0"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_PROTOCOL_VERSIONS: Tuple[str, ...] = ("2024-11-05", "2025-03-26", "2025-06-18")
 
@@ -355,14 +355,24 @@ def _record_session_dedup(key: str, sha: str) -> None:
     _SESSION_SENT_TS[key] = time.monotonic()
 
 
+def _extract_hdr_sha12(hdr: str) -> str:
+    idx = hdr.find("sha256=")
+    if idx < 0:
+        return ""
+    cand = hdr[idx + 7 : idx + 19]
+    return cand if len(cand) == 12 else ""
+
+
 def _dedup_slice_blocks(
     root_key: str,
     flags_sig: str,
     text: str,
     force_full: bool,
     root_path: Optional[Path] = None,
+    is_full_mode: bool = False,
+    max_total_tokens: int = 0,
 ) -> str:
-    """Session-level SHA-256 deduplication for unchanged >=60-token slice blocks."""
+    """Session SHA-256 dedup (exact + full->subset subsumption) and MCP spill-guard budgeting."""
     lines = text.splitlines()
     if not lines:
         return text
@@ -386,6 +396,10 @@ def _dedup_slice_blocks(
 
     out_chunks: List[str] = []
     dedup_saved = 0
+    spill_deferred = 0
+    running_tok = 0
+    emitted_full_blocks = 0
+
     for hdr, body_lines in blocks:
         while body_lines and body_lines[-1] == "":
             body_lines.pop()
@@ -394,29 +408,75 @@ def _dedup_slice_blocks(
             chunk = "\n".join([hdr] + body_lines) if hdr else body_str
             if chunk:
                 out_chunks.append(chunk)
+                running_tok += vibe_common.estimate_tokens(chunk)
             continue
+
         body_tok = vibe_common.estimate_tokens(body_str)
         body_sha = hashlib.sha256(body_str.encode("utf-8")).hexdigest()[:12]
+        span_sha = _extract_hdr_sha12(hdr)
         hdr_id = hdr.split(" [", 1)[0]
         dkey = "{}|SLICE|{}|{}".format(root_key, hdr_id, flags_sig)
-        if body_tok >= 60:
-            if not force_full and _session_dedup_hit(dkey, body_sha, root_path):
+        full_key = "{}|SLICE_FULL|{}".format(root_key, hdr_id)
+
+        if body_tok >= 45 and not force_full:
+            exact_hit = _session_dedup_hit(dkey, body_sha, root_path)
+            subsumed_hit = (
+                (not exact_hit)
+                and (not is_full_mode)
+                and bool(span_sha)
+                and _session_dedup_hit(full_key, span_sha, root_path)
+            )
+            if exact_hit or subsumed_hit:
                 saved = max(1, body_tok - 12)
                 dedup_saved += saved
-                out_chunks.append(
-                    "{}\n[ALREADY IN SESSION CONTEXT: {} (-{:,} tok); force_full=true]".format(
-                        hdr, body_sha, saved
-                    )
+                stub = "{}\n[ALREADY IN SESSION CONTEXT: {} (-{:,} tok); force_full=true]".format(
+                    hdr, span_sha if subsumed_hit else body_sha, saved
                 )
+                out_chunks.append(stub)
+                running_tok += vibe_common.estimate_tokens(stub)
                 continue
+
+        full_chunk = "\n".join([hdr, body_str])
+        chunk_tok = vibe_common.estimate_tokens(full_chunk)
+        if (
+            max_total_tokens > 0
+            and not force_full
+            and emitted_full_blocks >= 1
+            and (running_tok + chunk_tok) > max_total_tokens
+            and body_tok >= 80
+        ):
+            spill_deferred += 1
+            target_hint = hdr_id[4:].strip() if hdr_id.startswith("=== ") else hdr_id
+            defer_stub = "{}\n[DEFERRED BY SPILL-GUARD (~{:,} tok > {:,} budget): slice `{}` next or raise budget]".format(
+                hdr, body_tok, max_total_tokens, target_hint
+            )
+            out_chunks.append(defer_stub)
+            running_tok += vibe_common.estimate_tokens(defer_stub)
+            continue
+
+        if body_tok >= 45:
             _record_session_dedup(dkey, body_sha)
-        out_chunks.append("\n".join([hdr, body_str]))
+            if (
+                is_full_mode
+                and span_sha
+                and "lines omitted; pass --max-lines" not in body_str
+            ):
+                _record_session_dedup(full_key, span_sha)
+
+        out_chunks.append(full_chunk)
+        running_tok += chunk_tok
+        emitted_full_blocks += 1
 
     res = "\n\n".join(out_chunks)
     if footer_lines:
         ft = footer_lines[0]
-        if dedup_saved > 0 and ft.endswith("]"):
-            ft = ft[:-1] + " | session_dedup=-{:,} tok]".format(dedup_saved)
+        tags: List[str] = []
+        if dedup_saved > 0:
+            tags.append("session_dedup=-{:,} tok".format(dedup_saved))
+        if spill_deferred > 0:
+            tags.append("spill_guard_deferred={}".format(spill_deferred))
+        if tags and ft.endswith("]"):
+            ft = ft[:-1] + " | " + " | ".join(tags) + "]"
         res = (res + "\n" + ft) if res else ft
     return res
 
@@ -449,6 +509,7 @@ def _handle_vibe_slice(args: Dict[str, Any]) -> Tuple[str, bool]:
     with_imports = _as_bool(args.get("with_imports"), False)
     minify = _as_bool(args.get("minify"), False)
     skeleton = _as_bool(args.get("skeleton"), False)
+    signatures_only = _as_bool(args.get("signatures_only"), False)
     raw_unredacted = _as_bool(args.get("raw_unredacted"), False)
     force_full = _as_bool(args.get("force_full"), False)
     max_lines = _as_int(args.get("max_lines"), 160, min_val=10)
@@ -468,6 +529,8 @@ def _handle_vibe_slice(args: Dict[str, Any]) -> Tuple[str, bool]:
             argv.append("--minify")
         if skeleton:
             argv.append("--skeleton")
+        if signatures_only:
+            argv.append("--signatures")
         if raw_unredacted:
             argv.append("--raw-unredacted")
         argv.extend(targets)
@@ -481,10 +544,29 @@ def _handle_vibe_slice(args: Dict[str, Any]) -> Tuple[str, bool]:
         except OSError:
             root_resolved = None
             rkey = root
-        flags_sig = "{}{}{}{}{}".format(
-            int(with_imports), int(minify), int(skeleton), int(raw_unredacted), max_lines
+        flags_sig = "{}{}{}{}{}{}".format(
+            int(with_imports),
+            int(minify),
+            int(skeleton),
+            int(signatures_only),
+            int(raw_unredacted),
+            max_lines,
         )
-        sections.append(_dedup_slice_blocks(rkey, flags_sig, slice_combined, force_full=force_full, root_path=root_resolved))
+        is_full_mode = (not minify) and (not skeleton) and (not signatures_only)
+        spill_budget = 0
+        if len(targets) > 1 and not force_full:
+            spill_budget = _as_int(args.get("budget"), 2200, min_val=200) if ("budget" in args and args.get("budget") is not None) else 2200
+        sections.append(
+            _dedup_slice_blocks(
+                rkey,
+                flags_sig,
+                slice_combined,
+                force_full=force_full,
+                root_path=root_resolved,
+                is_full_mode=is_full_mode,
+                max_total_tokens=spill_budget,
+            )
+        )
 
     if search_queries:
         per_q_budget = max(100, budget // len(search_queries))
@@ -842,6 +924,18 @@ def _handle_vibe_ship(args: Dict[str, Any]) -> Tuple[str, bool]:
             app_hint = "auto"
         rc, out_s, err_s = _run_engine("vibe_app_filter", [path, "--app", app_hint])
         return _combine_output(out_s, err_s, "(filtered empty)"), rc != 0
+
+    if action == "ground":
+        if not query:
+            return "Error: ground requires 'query' (symbol, file::symbol, or question).", True
+        rc, out_s, err_s = _run_engine("vibe_ground", [query, path, "--budget", "450"])
+        return _combine_output(out_s, err_s, "(no grounding output)"), rc != 0
+
+    if action == "verify_answer":
+        if not query:
+            return "Error: verify_answer requires draft answer markdown in 'query'.", True
+        _rc, out_s, err_s = _run_engine("vibe_ground", [query, path, "--verify"])
+        return _combine_output(out_s, err_s, "(verification empty)"), False
 
     if action == "meter":
         rc, out_s, err_s = _run_engine("vibe_state", ["meter", path, "--price-in", "{:.4f}".format(price_in)])

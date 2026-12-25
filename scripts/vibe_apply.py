@@ -390,7 +390,38 @@ def _validate_and_plan(
         order.append(fpath)
         return True
 
-    for idx, entry in enumerate(edits, start=1):
+    # Order multiple non-overlapping start_line..end_line edits on the same file bottom-to-top
+    # so pre-edit line numbers stay exact instead of shifting after earlier edits.
+    span_groups: Dict[str, List[Tuple[int, int, int]]] = {}
+    for i, entry in enumerate(edits):
+        if isinstance(entry, dict) and isinstance(entry.get("file"), str) and ("start_line" in entry or "end_line" in entry):
+            try:
+                sl = int(entry["start_line"])
+                el = int(entry["end_line"])
+                span_groups.setdefault(entry["file"].strip(), []).append((sl, el, i))
+            except (KeyError, TypeError, ValueError):
+                pass
+    ordered_edits = list(edits)
+    for raw_f, spans in span_groups.items():
+        if len(spans) <= 1:
+            continue
+        asc = sorted(spans, key=lambda x: (x[0], x[1]))
+        overlap = next(((asc[k], asc[k + 1]) for k in range(len(asc) - 1) if asc[k][1] >= asc[k + 1][0]), None)
+        if overlap is not None:
+            errors.append(
+                "{}: overlapping line-range edits L{}-{} and L{}-{}".format(
+                    raw_f, overlap[0][0], overlap[0][1], overlap[1][0], overlap[1][1]
+                )
+            )
+            continue
+        orig_positions = sorted(x[2] for x in spans)
+        desc_entries = [edits[x[2]] for x in reversed(asc)]
+        for pos, ent in zip(orig_positions, desc_entries):
+            ordered_edits[pos] = ent
+    if errors:
+        return [], errors
+
+    for idx, entry in enumerate(ordered_edits, start=1):
         raw_file = entry.get("file")
         if not isinstance(raw_file, str) or not raw_file.strip():
             errors.append("edit #{}: missing or invalid 'file' field".format(idx))
@@ -890,6 +921,12 @@ def cmd_apply(args: argparse.Namespace) -> int:
             elif item["action"] == "delete":
                 tag = " [DEL]"
             lines.append("- {} (+{}/-{}){}".format(item["rel"], item["added"], item["removed"], tag))
+        try:
+            import vibe_ground
+            for cwarn in vibe_ground.check_signature_drift(target_dir, plan):
+                lines.append("- contract_warn: " + cwarn)
+        except Exception:
+            pass
 
     if not args.no_ship:
         lines.append("- ship: {}".format(ship_summary))

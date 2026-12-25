@@ -42,6 +42,10 @@ COMMAND_MAP: Dict[str, Tuple[str, List[str]]] = {
     "handoff": ("vibe_state.py", ["handoff"]),
     "split": ("vibe_split.py", []),
     "probe": ("vibe_probe.py", []),
+    "ground": ("vibe_ground.py", []),
+    "session-audit": ("vibe_session_audit.py", []),
+    "session_audit": ("vibe_session_audit.py", []),
+    "app-filter": ("vibe_app_filter.py", []),
     "doctor": ("vibe_setup.py", ["doctor"]),
     "setup": ("vibe_setup.py", []),
 }
@@ -49,7 +53,7 @@ COMMAND_MAP: Dict[str, Tuple[str, List[str]]] = {
 CHEAT_SHEET = """Vibe Overdrive v6 — Unified CLI: python vibe.py <cmd> [args...]
   [Orient]  batch | ctx (context) | map | slice | search | graph | split
   [Build]   design | scaffold | codemod | apply
-  [Verify]  run | verify | audit | diff | probe | ship
+  [Verify]  run | verify | audit | diff | probe | ground | session-audit | app-filter | ship
   [Memory]  memory (mem) | state | meter | handoff
   [Setup]   doctor | setup [doctor|enable-hooks|disable-hooks|init-config]
 

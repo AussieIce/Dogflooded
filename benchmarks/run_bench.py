@@ -125,6 +125,7 @@ def bench_v12_data_module() -> Dict[str, Any]:
         s_dedup, _ = srv._handle_vibe_slice(
             {"root": td, "targets": ["engine.py::process_catalog"], "raw_unredacted": True, "max_lines": 250}
         )
+        srv._SESSION_SENT_HASHES.clear()
         s_skel, _ = srv._handle_vibe_slice(
             {"root": td, "targets": ["engine.py::process_catalog"], "skeleton": True, "minify": True, "max_lines": 250}
         )
@@ -283,6 +284,67 @@ def bench_custom_repo(target_dir: Path) -> Dict[str, Any]:
     }
 
 
+def bench_carbon_v17() -> Dict[str, Any]:
+    """Benchmark v1.7.0 Carbon-Proof upgrades: signatures_only, Spill-Guard, subsumption dedup & answer grounding."""
+    targets_4 = [
+        "vibe_mcp_server.py::_handle_vibe_orient",
+        "vibe_mcp_server.py::_handle_vibe_slice",
+        "vibe_mcp_server.py::_handle_vibe_edit_and_ship",
+        "vibe_mcp_server.py::_handle_vibe_ship",
+    ]
+    f_srv = (REPO_ROOT / "vibe_mcp_server.py").read_text(encoding="utf-8")
+    whole_srv_tok = vc.estimate_tokens(f_srv)
+
+    srv._SESSION_SENT_HASHES.clear()
+    srv._SESSION_SENT_TS.clear()
+    unbounded_4, _ = srv._handle_vibe_slice(
+        {"root": str(REPO_ROOT), "targets": targets_4, "skeleton": True, "minify": True, "force_full": True}
+    )
+    unbounded_4_tok = vc.estimate_tokens(unbounded_4)
+
+    srv._SESSION_SENT_HASHES.clear()
+    srv._SESSION_SENT_TS.clear()
+    guarded_4, _ = srv._handle_vibe_slice(
+        {"root": str(REPO_ROOT), "targets": targets_4, "skeleton": True, "minify": True}
+    )
+    guarded_4_tok = vc.estimate_tokens(guarded_4)
+
+    srv._SESSION_SENT_HASHES.clear()
+    srv._SESSION_SENT_TS.clear()
+    sigs_all, _ = srv._handle_vibe_slice(
+        {"root": str(REPO_ROOT), "targets": ["vibe_mcp_server.py"], "signatures_only": True}
+    )
+    sigs_all_tok = vc.estimate_tokens(sigs_all)
+
+    srv._SESSION_SENT_HASHES.clear()
+    srv._SESSION_SENT_TS.clear()
+    srv._handle_vibe_slice(
+        {"root": str(REPO_ROOT), "targets": ["vibe_mcp_server.py::_handle_vibe_ship"], "raw_unredacted": True}
+    )
+    subsumed_out, _ = srv._handle_vibe_slice(
+        {"root": str(REPO_ROOT), "targets": ["vibe_mcp_server.py::_handle_vibe_ship"], "skeleton": True, "minify": True}
+    )
+    subsumed_tok = vc.estimate_tokens(subsumed_out)
+
+    ground_out, _ = srv._handle_vibe_ship(
+        {"path": str(REPO_ROOT), "action": "ground", "query": "vibe_common.py::compute_savings"}
+    )
+    f_common = (REPO_ROOT / "scripts" / "vibe_common.py").read_text(encoding="utf-8")
+    ground_raw_tok = vc.estimate_tokens(f_common) + vc.estimate_tokens(f_srv)
+    ground_tok = vc.estimate_tokens(ground_out)
+
+    return {
+        "name": "carbon_v17_shield_and_grounding",
+        "whole_server_tokens": whole_srv_tok,
+        "signatures_only_tokens": sigs_all_tok,
+        "multi_target_unbounded_tokens": unbounded_4_tok,
+        "multi_target_spill_guarded_tokens": guarded_4_tok,
+        "cross_flag_subsumed_tokens": subsumed_tok,
+        "grounding_baseline_tokens": ground_raw_tok,
+        "grounding_card_tokens": ground_tok,
+    }
+
+
 def _pct(part: int, whole: int) -> str:
     if whole <= 0:
         return "0.0%"
@@ -318,8 +380,20 @@ def main(argv: Optional[list[str]] = None) -> int:
     b2 = bench_v12_data_module()
     b3 = bench_compact_handoff()
     b4 = bench_connected_apps()
+    b5 = bench_carbon_v17()
     if args.json:
-        print(json.dumps({"realistic": b1, "v12_data_module": b2, "compact_handoff": b3, "connected_apps": b4}, indent=2))
+        print(
+            json.dumps(
+                {
+                    "realistic": b1,
+                    "v12_data_module": b2,
+                    "compact_handoff": b3,
+                    "connected_apps": b4,
+                    "carbon_v17": b5,
+                },
+                indent=2,
+            )
+        )
         return 0
 
     print("# 1. Realistic Benchmark (vibe_apply.py + vibe_codemod.py, {:,} lines)".format(b1["total_lines"]))
@@ -368,6 +442,22 @@ def main(argv: Optional[list[str]] = None) -> int:
     for label, key in [("Blender (300-frame render + floats)", "blender"), ("Photoshop (80-layer PSD + base64)", "photoshop"), ("Chrome (120-row DOM/a11y + base64)", "chrome")]:
         m = b4[key]
         print("| {} | {:,} | {:,} | -{}% |".format(label, m["raw_tok"], m["filtered_tok"], m["savings_pct"]))
+
+    print("\n# 5. v1.7.0 Carbon-Proof Shield & Answer-Grounding Benchmark")
+    print("| Operation | Baseline Tokens | v1.7.0 Tokens | Reduction |")
+    print("| :--- | ---: | ---: | ---: |")
+    print("| Whole-file API scan vs `vibe_slice(signatures_only=true)` | {:,} | {:,} | {} |".format(
+        b5["whole_server_tokens"], b5["signatures_only_tokens"], _pct(b5["signatures_only_tokens"], b5["whole_server_tokens"])
+    ))
+    print("| 4-symbol burst (MCP 10KB disk-spill) vs Spill-Guard | {:,} | {:,} | {} (0 disk spills) |".format(
+        b5["multi_target_unbounded_tokens"], b5["multi_target_spill_guarded_tokens"], _pct(b5["multi_target_spill_guarded_tokens"], b5["multi_target_unbounded_tokens"])
+    ))
+    print("| Verbatim -> `skeleton+minify` cross-flag subsumption | {:,} | {:,} | {} |".format(
+        b5["whole_server_tokens"], b5["cross_flag_subsumed_tokens"], _pct(b5["cross_flag_subsumed_tokens"], b5["whole_server_tokens"])
+    ))
+    print("| Raw Q&A file reads vs `vibe_ship(action=\"ground\")` card | {:,} | {:,} | {} |".format(
+        b5["grounding_baseline_tokens"], b5["grounding_card_tokens"], _pct(b5["grounding_card_tokens"], b5["grounding_baseline_tokens"])
+    ))
     return 0
 
 

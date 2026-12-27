@@ -48,6 +48,8 @@ _CFRAME_RE = re.compile(r"CFrame\.new\((?:[^)]{40,})\)")
 _BLENDER_FRA_RE = re.compile(r"^\s*(?:Fra:\d+\s+Mem:|Time:\d+:\d+|Append frame \d+|\d+:\d+\.\d+\s+render\s+\|\s+Saved:)", re.IGNORECASE)
 _BLENDER_SAVED_RE = re.compile(r"Saved:\s*'([^']+)'")
 _FFMPEG_PROG_RE = re.compile(r"^\s*(?:frame=\s*\d+\s+fps=|size=\s*\d+kB\s+time=)", re.IGNORECASE)
+_FFMPEG_OUT_RE = re.compile(r"^\s*Output\s+#\d+,\s*[^,]+,\s*to\s+'([^']+)'\s*:?", re.IGNORECASE)
+_SEQ_PATH_RE = re.compile(r"^(.*?)(\d{2,})(\.[^./\\]+)$")
 _UNITY_NOISE_RE = re.compile(
     r"^\s*(?:Shader compiler:|AssetDatabase\.Refresh|ImportWorker|\[Worker\d+\]|DisplayProgressbar:|"
     r"Unloading \d+ unused Assets|RefreshInfo:|Start importing )",
@@ -183,13 +185,66 @@ def detect_app(text: str, hint: str = "auto") -> str:
     return "generic"
 
 
+def _summarize_blender_artifacts(
+    saved_paths: List[str],
+    ffmpeg_outputs: List[str],
+    max_deliverables: int = 12,
+) -> Dict[str, Any]:
+    """Separate numbered frame sequences from explicit deliverables (previews, final videos)."""
+    seen_saved: List[str] = []
+    seen_set = set()
+    for p in saved_paths:
+        if p not in seen_set:
+            seen_set.add(p)
+            seen_saved.append(p)
+
+    seq_groups: Dict[Tuple[str, str], List[str]] = {}
+    for p in seen_saved:
+        m = _SEQ_PATH_RE.match(p)
+        if m:
+            key = (m.group(1), m.group(3).lower())
+            seq_groups.setdefault(key, []).append(p)
+
+    seq_members = set()
+    sequences: List[Dict[str, Any]] = []
+    for (prefix, ext), paths in seq_groups.items():
+        if len(paths) >= 2:
+            seq_members.update(paths)
+            sequences.append(
+                {
+                    "pattern": f"{prefix}<N>{ext}",
+                    "first": paths[0],
+                    "last": paths[-1],
+                    "count": len(paths),
+                }
+            )
+
+    deliverables: List[str] = []
+    deliv_set = set()
+    for p in seen_saved:
+        if p not in seq_members and p not in deliv_set:
+            deliv_set.add(p)
+            deliverables.append(p)
+    for p in ffmpeg_outputs:
+        if p not in deliv_set:
+            deliv_set.add(p)
+            deliverables.append(p)
+
+    truncated = 0
+    if len(deliverables) > max_deliverables:
+        truncated = len(deliverables) - max_deliverables
+        deliverables = deliverables[:max_deliverables]
+    return {"deliverables": deliverables, "sequences": sequences, "truncated": truncated}
+
+
 def filter_blender(text: str) -> Tuple[str, Dict[str, Any]]:
     text, blob_stats = scrub_heavy_blobs(text)
     lines = text.replace("\r\n", "\n").splitlines()
     out: List[str] = []
     frame_lines = 0
     ffmpeg_lines = 0
-    last_saved = ""
+    saved_paths: List[str] = []
+    ffmpeg_outputs: List[str] = []
     seen_dep_warns = set()
 
     for ln in lines:
@@ -198,9 +253,12 @@ def filter_blender(text: str) -> Tuple[str, Dict[str, Any]]:
             continue
         m_saved = _BLENDER_SAVED_RE.search(s)
         if m_saved:
-            last_saved = m_saved.group(1)
+            saved_paths.append(m_saved.group(1))
             frame_lines += 1
             continue
+        m_ffout = _FFMPEG_OUT_RE.match(s)
+        if m_ffout:
+            ffmpeg_outputs.append(m_ffout.group(1))
         if _BLENDER_FRA_RE.match(s):
             frame_lines += 1
             continue
@@ -215,12 +273,28 @@ def filter_blender(text: str) -> Tuple[str, Dict[str, Any]]:
         out.append(ln)
 
     out, collapsed = _collapse_similar_runs(out, min_run=5, label="blender lines")
+    artifacts = _summarize_blender_artifacts(saved_paths, ffmpeg_outputs)
     if frame_lines:
-        tail = f" -> last: {last_saved}" if last_saved else ""
-        out.append(f"[blender: {frame_lines} frame/progress lines collapsed{tail}]")
+        out.append(f"[blender: {frame_lines} frame/progress lines collapsed]")
     if ffmpeg_lines:
         out.append(f"[ffmpeg: {ffmpeg_lines} progress lines collapsed]")
-    meta = {"app": "blender", "frame_lines": frame_lines, "ffmpeg_lines": ffmpeg_lines, "collapsed": collapsed, **blob_stats}
+    manifest_parts: List[str] = []
+    if artifacts["deliverables"]:
+        extra = f" (+{artifacts['truncated']} more)" if artifacts["truncated"] else ""
+        manifest_parts.append(", ".join(artifacts["deliverables"]) + extra)
+    if artifacts["sequences"]:
+        seq_str = ", ".join(f"{sq['first']}..{sq['last']} ({sq['count']} frames)" for sq in artifacts["sequences"])
+        manifest_parts.append(f"seq: {seq_str}")
+    if manifest_parts:
+        out.append(f"[artifacts: {' | '.join(manifest_parts)}]")
+    meta = {
+        "app": "blender",
+        "frame_lines": frame_lines,
+        "ffmpeg_lines": ffmpeg_lines,
+        "collapsed": collapsed,
+        "artifacts": artifacts,
+        **blob_stats,
+    }
     return "\n".join(out) or "(no output)", meta
 
 

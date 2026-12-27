@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dogflooded v1.8.1 — Persistent Local MCP Server (Python 3.10+ stdlib only).
+"""Dogflooded v1.8.2 — Persistent Local MCP Server (Python 3.10+ stdlib only).
 
 Exposes 6 high-ROI native MCP tools backed by the single-source-of-truth engines
 in scripts/, with:
@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Dict, List, Optional, Set, Tuple
 
 SERVER_NAME = "dogflooded"
-SERVER_VERSION = "1.8.1"
+SERVER_VERSION = "1.8.2"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_PROTOCOL_VERSIONS: Tuple[str, ...] = ("2024-11-05", "2025-03-26", "2025-06-18")
 
@@ -1061,7 +1061,7 @@ def _handle_vibe_ship(args: Dict[str, Any]) -> Tuple[str, bool]:
 
     if action == "filter_payload":
         app_hint = tags.split(",")[0].strip().lower() if tags else "auto"
-        if app_hint not in ("auto", "blender", "photoshop", "chrome", "generic"):
+        if app_hint not in ("auto", "blender", "photoshop", "chrome", "figma", "unity", "unreal", "roblox", "docker", "sql", "ci", "generic"):
             app_hint = "auto"
         rc, out_s, err_s = _run_engine("vibe_app_filter", [path, "--app", app_hint])
         return _combine_output(out_s, err_s, "(filtered empty)"), rc != 0

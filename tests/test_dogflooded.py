@@ -1584,6 +1584,35 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             written = json.loads(target.read_text(encoding="utf-8"))
             self.assertIn("dogflooded", written["mcpServers"])
 
+    def test_v182_blender_explicit_artifact_manifest_and_sequences(self):
+        import vibe_app_filter as vaf
+
+        lines = [
+            "Blender 4.2.0 (hash 000000)",
+            "Saved: 'out/preview.png'",
+        ]
+        for i in range(1, 61):
+            lines.append(f"Fra:{i} Mem:210.4M (Peak 240.0M) | Sample 64/64")
+            lines.append(f"Saved: 'out/frame_{i:04d}.png'")
+        lines.extend(
+            [
+                "Output #0, mp4, to 'out/final_reel.mp4':",
+                "frame=   30 fps= 24 q=22.0 size=   512kB time=00:00:01.25 bitrate=3355.4kbits/s speed=1.0x",
+                "frame=   60 fps= 24 q=22.0 size=  1024kB time=00:00:02.50 bitrate=3355.4kbits/s speed=1.0x",
+            ]
+        )
+        raw = "\n".join(lines)
+        out, meta = vaf.filter_payload(raw, app="auto")
+        self.assertEqual(meta["app"], "blender")
+        self.assertGreaterEqual(meta["savings_pct"], 85.0)
+        arts = meta["artifacts"]
+        self.assertEqual(arts["deliverables"], ["out/preview.png", "out/final_reel.mp4"])
+        self.assertEqual(len(arts["sequences"]), 1)
+        self.assertEqual(arts["sequences"][0]["first"], "out/frame_0001.png")
+        self.assertEqual(arts["sequences"][0]["last"], "out/frame_0060.png")
+        self.assertEqual(arts["sequences"][0]["count"], 60)
+        self.assertIn("[artifacts: out/preview.png, out/final_reel.mp4 | seq: out/frame_0001.png..out/frame_0060.png (60 frames)]", out)
+
 
 if __name__ == "__main__":
     unittest.main()

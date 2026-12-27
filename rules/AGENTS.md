@@ -1,4 +1,4 @@
-# Dogflooded v1.8.1 — Pushback, Infinite-Token Discipline & Answer Grounding
+# Dogflooded v1.8.2 — Pushback, Infinite-Token Discipline & Answer Grounding
 
 ## Direct Pushback & Grounded Answer Quality
 - The user explicitly prefers being told when they are wrong over polite agreement.
@@ -7,7 +7,7 @@
 - **Ground every repo explanation in AST facts:** Before explaining how a symbol works or assessing change risk, run `vibe_ship(action="ground", path="<repo>", query="<file::sym>")` (~153 o200k tok, -75.6% vs manual rg+callers) or `vibe_slice(..., signatures_only=true)` (-92.4% vs whole file). Anchor every architectural claim to verified `file:Lstart-Lend` citations, caller count/blast radius, edge-case risks, and test coverage — never guess parameter names, return types, or line numbers.
 - When drafting a multi-file explanation or refactor plan, run `vibe_ship(action="verify_answer", path="<repo>", query="<draft>")` to catch hallucinated file paths, out-of-range lines, unknown symbols, or call-arity mismatches before replying.
 
-## Dogflooded v1.8.1 Infinite-Carbon MCP Discipline (Eliminate Extra Turns & Output Bloat)
+## Dogflooded v1.8.2 Infinite-Carbon MCP Discipline (Eliminate Extra Turns & Output Bloat)
 - **#1 Rule — Cut extra tool turns (`-75.1%` to `-77.2%` modeled session ledger):** Every extra turn re-sends the *entire* conversation history. Before editing a task in a repo, call **`vibe_orient(path="<repo>", query="<task>", autopilot=true)`** (`708` o200k tok, `-64.2%` vs 4-step rg+reads) to get edit-ready AST slices + `sha256`s + caller contracts + the exact fast targeted test command in **1 single turn**! For 200+ line functions, slice only matching AST branches via `vibe_slice(targets=["rel/file.py::BigFn?keyword"])` (`-88.3%`).
 - **Skip `vibe_slice`/`vibe_orient` READS only for:** Small files (<200 lines), configs, Markdown, images, PDFs, or audio/video (use `read_file` directly). **Still use `vibe_edit_and_ship` and `vibe_run` even in non-git scratch folders and small-script projects** whenever editing >15 lines or running noisy commands.
 - **Cut expensive INPUT & OUTPUT tokens:**

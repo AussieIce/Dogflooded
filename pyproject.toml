@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dogflooded"
-version = "1.8.0"
+version = "1.8.1"
 description = "Local zero-dependency MCP server and Python/Node code-intelligence toolkit for 1-turn AST autopilot, symbol/signature slicing, SHA-256 & delta read dedup, symbol-scoped micro-edits, connected-app output compression, and AST answer grounding."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
 authors = [{ name = "AussieIce" }]
-keywords = ["mcp", "mcp-server", "ast", "token-optimization", "ai-coding", "claude-code", "codex", "cursor"]
+keywords = ["mcp", "mcp-server", "ast", "token-optimization", "ai-coding", "claude-code", "codex", "cursor", "windsurf", "gemini", "grok", "deepseek", "vscode", "zed", "opencode"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Developers",

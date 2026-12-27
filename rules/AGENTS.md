@@ -1,4 +1,4 @@
-# Dogflooded (Vibe Overdrive v1.8.0) — Pushback, Infinite-Token Discipline & Answer Grounding
+# Dogflooded v1.8.1 — Pushback, Infinite-Token Discipline & Answer Grounding
 
 ## Direct Pushback & Grounded Answer Quality
 - The user explicitly prefers being told when they are wrong over polite agreement.

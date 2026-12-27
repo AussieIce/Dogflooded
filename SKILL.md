@@ -1,18 +1,18 @@
 ---
-name: vibe-overdrive
+name: dogflooded
 description: >-
-  Dogflooded (Vibe Overdrive) v1.8.0: local zero-dependency MCP server and
+  Dogflooded v1.8.1 v1.8.0: local zero-dependency MCP server and
   25-language AST code-intelligence toolkit that makes frontier models feel
   like infinite tokens via 1-turn Task Autopilot, VibeDSL micro-patches,
   symbol-scoped `sub` edits (-97.8% edit request tok), post-edit delta slice dedup
   (-91.9%), targeted unit-test gates, connected-app filtering, and AST answer
   grounding. Use for all coding, Q&A, debugging, refactoring, security, UI,
-  and Dogflooded / vibe-overdrive workflows.
+  and Dogflooded / dogflooded workflows.
 ---
 
-# Dogflooded (Vibe Overdrive v1.8.0 — Infinite Carbon Edition)
+# Dogflooded (Dogflooded — Infinite Carbon Edition)
 
-Prefer the 6 native **`vibe_*` MCP tools** from the **Dogflooded** (`vibe-overdrive`) MCP server (`vibe_orient`, `vibe_slice`, `vibe_edit_and_ship`, `vibe_generate`, `vibe_run`, `vibe_ship`) for <15ms in-RAM execution and zero shell quoting. CLI fallback: `python "<dogflooded>/scripts/vibe.py" <cmd>` (or set `VIBE_SCRIPTS_DIR`). Works in Antigravity, Claude Code, Claude Desktop, OpenAI Codex, and Cursor — see [resources/external-clients.md](./resources/external-clients.md).
+Prefer the 6 native **`vibe_*` MCP tools** from the **Dogflooded** (`dogflooded`) MCP server (`vibe_orient`, `vibe_slice`, `vibe_edit_and_ship`, `vibe_generate`, `vibe_run`, `vibe_ship`) for <15ms in-RAM execution and zero shell quoting. CLI fallback: `python "<dogflooded>/scripts/vibe.py" <cmd>` (or set `VIBE_SCRIPTS_DIR`). Works in Antigravity, Claude Code, Claude Desktop, OpenAI Codex, and Cursor — see [resources/external-clients.md](./resources/external-clients.md).
 
 ## Non-Negotiable Rules
 1. **1-Turn Task Autopilot & AST Grounding**: Eliminate 4-turn investigation loops (each extra turn re-sends the entire conversation history!). Call `vibe_orient(path=..., query="<task>", autopilot=true)` (or `vibe_ship(action="autopilot", query="<task>")`) to get edit-ready slices + `sha256` + AST caller contracts + targeted fast-test command in **1 call (708 o200k_base tok vs 1,977 across 4 manual rg+window calls, -64.2% tool I/O, -75.1% to -77.2% modeled session ledger)**. For Q&A on specific symbols, run `vibe_ship(action="ground", query="<file::sym>")` (143 tok, -76.1% vs manual rg+callers) or `vibe_slice(..., signatures_only=true)` (-92.7% vs whole file), or zoom inside 200+ line functions via `vibe_slice(targets=["file.py::BigFn?keyword"])` (-88.3%), and verify complex draft answers via `vibe_ship(action="verify_answer", query="<draft>")`.

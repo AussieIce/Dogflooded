@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Vibe Overdrive v6 — Health Doctor, Safe Hook Installer & Config Initializer.
+"""Dogflooded — Health Doctor, Safe Hook Installer, Multi-Agent MCP Installer & Config Initializer.
 
 Subcommands:
   doctor [path]
   enable-hooks [--project|--global] [--profile safe|turbo|strict] [path] [--dry-run]
   disable-hooks [--project|--global] [path] [--dry-run]
   init-config [path] [--force]
+  install-mcp [client] [--write] [--dry-run] [--list]
 """
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 SKILL_ROOT = SCRIPTS_DIR.parent
-HOOK_TEMPLATE_PATH = SKILL_ROOT / "resources" / "hooks.vibe-overdrive.json"
+HOOK_TEMPLATE_PATH = SKILL_ROOT / "resources" / "hooks.dogflooded.json"
 SKILL_MD_PATH = SKILL_ROOT / "SKILL.md"
 TS_AST_PATH = SCRIPTS_DIR / "vibe_ts_ast.mjs"
 
@@ -71,7 +72,22 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "audit_ignore_rules": [],
 }
 
-VIBE_HOOK_PREFIX = "vibe-overdrive-"
+VIBE_HOOK_PREFIX = "dogflooded-"
+
+MCP_CLIENTS: Dict[str, Dict[str, Any]] = {
+    "claude-code": {"label": "Claude Code CLI", "format": "json", "root_key": "mcpServers", "default_path": ".mcp.json", "cli_hint": "claude mcp add --scope user dogflooded -- uvx dogflooded"},
+    "claude-desktop": {"label": "Claude Desktop", "format": "json", "root_key": "mcpServers", "default_path": "~/claude_desktop_config.json"},
+    "cursor": {"label": "Cursor IDE", "format": "json", "root_key": "mcpServers", "default_path": "~/.cursor/mcp.json"},
+    "windsurf": {"label": "Windsurf (Codeium)", "format": "json", "root_key": "mcpServers", "default_path": "~/.codeium/windsurf/mcp_config.json"},
+    "codex": {"label": "OpenAI Codex CLI", "format": "toml", "root_key": "mcp_servers", "default_path": "~/.codex/config.toml"},
+    "gemini-cli": {"label": "Gemini CLI", "format": "json", "root_key": "mcpServers", "default_path": "~/.gemini/settings.json"},
+    "antigravity": {"label": "Google Antigravity", "format": "json", "root_key": "mcpServers", "default_path": "~/.gemini/antigravity/mcp_config.json"},
+    "vscode-copilot": {"label": "VS Code GitHub Copilot", "format": "json", "root_key": "servers", "default_path": ".vscode/mcp.json"},
+    "cline": {"label": "Cline (VS Code)", "format": "json", "root_key": "mcpServers", "default_path": "~/.cline/cline_mcp_settings.json"},
+    "roo-code": {"label": "Roo Code", "format": "json", "root_key": "mcpServers", "default_path": ".roo/mcp.json"},
+    "zed": {"label": "Zed Editor", "format": "json", "root_key": "context_servers", "default_path": "~/.config/zed/settings.json"},
+    "opencode": {"label": "OpenCode (Grok / DeepSeek / Qwen / Local)", "format": "json", "root_key": "mcp", "default_path": "opencode.json"},
+}
 
 
 def _run_quick_cmd(cmd: List[str], cwd: Optional[Path] = None, timeout: float = 3.0) -> Tuple[int, str]:
@@ -139,16 +155,16 @@ def _inspect_hooks_file(path: Path) -> str:
 
 
 def _profile_enabled(hook_key: str, profile: str) -> bool:
-    """Determine enabled boolean for a vibe-overdrive-* hook key under a profile."""
+    """Determine enabled boolean for a dogflooded-* hook key under a profile."""
     if profile == "strict":
         return True
     if profile == "safe":
-        return hook_key == "vibe-overdrive-session"
+        return hook_key == "dogflooded-session"
     if profile == "turbo":
         return hook_key in (
-            "vibe-overdrive-session",
-            "vibe-overdrive-autowrap",
-            "vibe-overdrive-danger-guard",
+            "dogflooded-session",
+            "dogflooded-autowrap",
+            "dogflooded-danger-guard",
         )
     return False
 
@@ -305,7 +321,7 @@ def cmd_enable_hooks(args: argparse.Namespace) -> int:
             merged[k] = v
             preserved_custom.append(k)
         elif k not in template:
-            # Keep any extra vibe-overdrive-* hook key, updating its enabled flag for profile.
+            # Keep any extra dogflooded-* hook key, updating its enabled flag for profile.
             if isinstance(v, dict):
                 copy_v = dict(v)
                 copy_v["enabled"] = _profile_enabled(k, args.profile)
@@ -447,17 +463,83 @@ def cmd_init_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def build_mcp_snippet(client: str, use_uvx: bool = True) -> Tuple[str, Dict[str, Any]]:
+    """Build an MCP config snippet (JSON or TOML) for any of the 12 supported AI coding agents."""
+    meta = MCP_CLIENTS[client]
+    server_script = str((SKILL_ROOT / "vibe_mcp_server.py").resolve())
+    if use_uvx:
+        cmd, args_list = "uvx", ["dogflooded"]
+    else:
+        cmd, args_list = "python", [server_script]
+
+    if meta["format"] == "toml":
+        toml_txt = (
+            "[mcp_servers.dogflooded]\n"
+            f'command = "{cmd}"\n'
+            f"args = {json.dumps(args_list)}\n"
+        )
+        return toml_txt, meta
+
+    rk = meta["root_key"]
+    if client == "zed":
+        entry = {"command": {"path": cmd, "args": args_list, "env": {}}}
+    elif client == "opencode":
+        entry = {"type": "local", "command": [cmd, *args_list], "enabled": True}
+    elif client == "vscode-copilot":
+        entry = {"type": "stdio", "command": cmd, "args": args_list}
+    else:
+        entry = {"command": cmd, "args": args_list}
+    payload = {rk: {"dogflooded": entry}}
+    return json.dumps(payload, indent=2), meta
+
+
+def cmd_install_mcp(args: argparse.Namespace) -> int:
+    if getattr(args, "list_clients", False) or not getattr(args, "client", None):
+        print(f"# DOGFLOODED SUPPORTED AI AGENTS ({len(MCP_CLIENTS)})")
+        for key, meta in MCP_CLIENTS.items():
+            print(f"- {key:<16} {meta['label']} ({meta['default_path']})")
+        return 0
+    client = args.client.strip().lower()
+    if client not in MCP_CLIENTS:
+        sys.stderr.write(f"[vibe_setup] unknown client {client!r}. Supported: {', '.join(MCP_CLIENTS)}\n")
+        return 2
+    snippet, meta = build_mcp_snippet(client, use_uvx=not getattr(args, "python_path", False))
+    target_path = Path(args.target).expanduser().resolve() if getattr(args, "target", None) else Path(meta["default_path"]).expanduser()
+    if getattr(args, "write", False) and not getattr(args, "dry_run", False):
+        if meta["format"] == "toml":
+            existing = target_path.read_text(encoding="utf-8") if target_path.is_file() else ""
+            if "[mcp_servers.dogflooded]" not in existing:
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                target_path.write_text((existing.rstrip() + "\n\n" + snippet).lstrip(), encoding="utf-8")
+        else:
+            existing_obj: Dict[str, Any] = {}
+            if target_path.is_file():
+                existing_obj = json.loads(target_path.read_text(encoding="utf-8"))
+            new_obj = json.loads(snippet)
+            rk = meta["root_key"]
+            existing_obj.setdefault(rk, {})
+            existing_obj[rk]["dogflooded"] = new_obj[rk]["dogflooded"]
+            _atomic_write_json(target_path, existing_obj)
+        print(f"# DOGFLOODED install-mcp [WRITTEN] {meta['label']} -> {target_path}")
+        return 0
+    print(f"# DOGFLOODED install-mcp [{meta['label']}] -> {target_path}")
+    if meta.get("cli_hint"):
+        print(f"# CLI shortcut: {meta['cli_hint']}")
+    print(snippet)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vibe_setup.py",
-        description="Vibe Overdrive v6 health doctor, safe hook manager & config initializer.",
+        description="Dogflooded health doctor, safe hook manager, multi-agent MCP installer & config initializer.",
     )
     sub = parser.add_subparsers(dest="subcmd")
 
     p_doc = sub.add_parser("doctor", help="Print environment, script & hooks readiness scorecard.")
     p_doc.add_argument("path", nargs="?", default=None, help="Optional project path (defaults to repo root).")
 
-    p_en = sub.add_parser("enable-hooks", help="Safely merge Vibe Overdrive hooks into hooks.json.")
+    p_en = sub.add_parser("enable-hooks", help="Safely merge Dogflooded hooks into hooks.json.")
     g_en = p_en.add_mutually_exclusive_group()
     g_en.add_argument("--project", dest="use_global", action="store_false", help="Write <root>/.agents/hooks.json (default).")
     g_en.add_argument("--global", dest="use_global", action="store_true", help="Write ~/.gemini/config/hooks.json.")
@@ -471,7 +553,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_en.add_argument("path", nargs="?", default=None, help="Optional project path (for --project).")
     p_en.add_argument("--dry-run", action="store_true", help="Preview changes without modifying disk.")
 
-    p_dis = sub.add_parser("disable-hooks", help="Disable all vibe-overdrive-* hooks without deleting user hooks.")
+    p_dis = sub.add_parser("disable-hooks", help="Disable all dogflooded-* hooks without deleting user hooks.")
     g_dis = p_dis.add_mutually_exclusive_group()
     g_dis.add_argument("--project", dest="use_global", action="store_false", help="Target <root>/.agents/hooks.json (default).")
     g_dis.add_argument("--global", dest="use_global", action="store_true", help="Target ~/.gemini/config/hooks.json.")
@@ -482,6 +564,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_cfg = sub.add_parser("init-config", help="Create clean <root>/.vibe/config.json template.")
     p_cfg.add_argument("path", nargs="?", default=None, help="Optional project path (defaults to repo root).")
     p_cfg.add_argument("--force", action="store_true", help="Overwrite existing .vibe/config.json.")
+
+    p_mcp = sub.add_parser("install-mcp", help="Print or write Dogflooded MCP config for 12 AI coding agents.")
+    p_mcp.add_argument("client", nargs="?", default=None, help="Agent client id (or pass --list).")
+    p_mcp.add_argument("--list", dest="list_clients", action="store_true", help="List all supported AI coding agents.")
+    p_mcp.add_argument("--write", action="store_true", help="Safely merge Dogflooded into the client's config file.")
+    p_mcp.add_argument("--target", default=None, help="Override target config file path.")
+    p_mcp.add_argument("--python-path", action="store_true", help="Use local python vibe_mcp_server.py instead of uvx dogflooded.")
+    p_mcp.add_argument("--dry-run", action="store_true", help="Preview snippet without modifying disk.")
 
     return parser
 
@@ -501,6 +591,8 @@ def main(argv: List[str]) -> int:
         return cmd_disable_hooks(args)
     if args.subcmd == "init-config":
         return cmd_init_config(args)
+    if args.subcmd == "install-mcp":
+        return cmd_install_mcp(args)
     parser.print_help()
     return 0
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Vibe Overdrive v6 — Unified Single-Entry CLI Router.
+"""Dogflooded — Unified Single-Entry CLI Router.
 
-Dispatches `python vibe.py <cmd> [args...]` to the appropriate Vibe Overdrive
+Dispatches `python vibe.py <cmd> [args...]` to the appropriate Dogflooded
 engine while preserving stdin/stdout/stderr and exact exit codes.
 """
 from __future__ import annotations
@@ -52,7 +52,7 @@ COMMAND_MAP: Dict[str, Tuple[str, List[str]]] = {
     "setup": ("vibe_setup.py", []),
 }
 
-CHEAT_SHEET = """Vibe Overdrive v6 — Unified CLI: python vibe.py <cmd> [args...]
+CHEAT_SHEET = """Dogflooded — Unified CLI: python vibe.py <cmd> [args...]
   [Orient]  autopilot | dsl | batch | ctx (context) | map | slice | search | graph | split
   [Build]   design | scaffold | codemod | apply
   [Verify]  run | verify | audit | diff | probe | ground | session-audit | app-filter | ship

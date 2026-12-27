@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dogflooded (Vibe Overdrive) — Persistent Local MCP Server (Python 3.10+ stdlib only).
+"""Dogflooded v1.8.1 — Persistent Local MCP Server (Python 3.10+ stdlib only).
 
 Exposes 6 high-ROI native MCP tools backed by the single-source-of-truth engines
 in scripts/, with:
@@ -29,12 +29,12 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Dict, List, Optional, Set, Tuple
 
 SERVER_NAME = "dogflooded"
-SERVER_VERSION = "1.8.0"
+SERVER_VERSION = "1.8.1"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_PROTOCOL_VERSIONS: Tuple[str, ...] = ("2024-11-05", "2025-03-26", "2025-06-18")
 
 # ---------------------------------------------------------------------------
-# Locate Vibe Overdrive Single-Source-of-Truth Scripts Directory
+# Locate Dogflooded Single-Source-of-Truth Scripts Directory
 # ---------------------------------------------------------------------------
 
 def _resolve_scripts_dir() -> Path:
@@ -46,10 +46,10 @@ def _resolve_scripts_dir() -> Path:
     here = Path(__file__).resolve().parent
     candidates = [
         here / "scripts",
-        Path.home() / ".gemini" / "config" / "skills" / "vibe-overdrive" / "scripts",
-        Path.home() / ".claude" / "skills" / "vibe-overdrive" / "scripts",
-        Path.home() / ".codex" / "skills" / "vibe-overdrive" / "scripts",
-        here.parent.parent / "skills" / "vibe-overdrive" / "scripts",
+        Path.home() / ".gemini" / "config" / "skills" / "dogflooded" / "scripts",
+        Path.home() / ".claude" / "skills" / "dogflooded" / "scripts",
+        Path.home() / ".codex" / "skills" / "dogflooded" / "scripts",
+        here.parent.parent / "skills" / "dogflooded" / "scripts",
     ]
     for cand in candidates:
         if cand.is_dir():
@@ -1423,7 +1423,7 @@ class MCPServer:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="vibe_mcp_server.py",
-        description="Vibe Overdrive persistent local MCP JSON-RPC 2.0 server (stdio).",
+        description="Dogflooded persistent local MCP JSON-RPC 2.0 server (stdio).",
     )
     parser.add_argument(
         "--version",

@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Dogflooded Connected-App Output & Payload Filter (Blender, Photoshop, Chrome).
+"""Dogflooded Connected-App Output & Payload Filter (10 Apps).
 
 Zero-dependency Python 3.10+ stdlib compressor that strips high-volume noise from
-external tools and MCP servers connected to AI coding agents:
-  - Blender / FFmpeg : collapses Fra:N render progress, sample counters, Saved: runs,
-                       and giant vertex/matrix float arrays while keeping tracebacks/errors.
-  - Photoshop / PSD  : strips inline base64/hex blobs and collapses repetitive layer/channel
-                       metadata rows while preserving errors, missing fonts, and export paths.
-  - Chrome / DevTools: collapses repeated accessibility-tree / DOM sibling nodes, strips
-                       data:image base64 URIs & long SVG paths, keeps errors & interactive refs.
+external apps, engines, databases, CI runners, and MCP servers connected to AI agents:
+  - blender   : Blender / FFmpeg render progress, Fra:N counters, Saved: runs, float arrays
+  - photoshop : Photoshop / PSD base64/hex blobs & repetitive layer/channel metadata rows
+  - chrome    : Chrome DevTools / Playwright / a11y DOM sibling runs, empty wrappers, data URIs
+  - figma     : Figma MCP / REST JSON vectorPaths, fillGeometry, bounding-box noise & node runs
+  - unity     : Unity shader compiler, AssetDatabase.Refresh, ImportWorker & progress spam
+  - unreal    : Unreal Engine LogShaderCompilers, LogCook, LogDerivedDataCache spam
+  - roblox    : Roblox Studio CFrame/Vector3 matrices & repetitive Part/MeshPart tree dumps
+  - docker    : Docker BuildKit layer progress, sha256 digests & Kubernetes pod/probe noise
+  - sql       : Postgres / Supabase / SQLite / BigQuery huge ASCII tables & JSON row dumps
+  - ci        : GitHub Actions / CI timestamps, ANSI escapes, download bars & npm warn dupes
 """
 from __future__ import annotations
 
@@ -21,19 +25,62 @@ from typing import Any, Dict, List, Optional, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vibe_common as vc  # noqa: E402
 
+SUPPORTED_APPS: Tuple[str, ...] = (
+    "blender",
+    "photoshop",
+    "chrome",
+    "figma",
+    "unity",
+    "unreal",
+    "roblox",
+    "docker",
+    "sql",
+    "ci",
+    "generic",
+)
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _DATA_URI_RE = re.compile(r"data:(?:image|font|audio|video)/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]{40,}")
 _SVG_PATH_RE = re.compile(r'd="[Mm][^"]{120,}"')
+_FIGMA_PATH_RE = re.compile(r'"(?:path|vectorPaths|fillGeometry|strokeGeometry)"\s*:\s*(?:"[^"]{100,}"|\[[^\]]{120,}\])')
 _FLOAT_ARRAY_RE = re.compile(r"\[(?:\s*-?\d+(?:\.\d+)?(?:e[+-]?\d+)?\s*,){8,}\s*-?\d+(?:\.\d+)?(?:e[+-]?\d+)?\s*\]")
+_CFRAME_RE = re.compile(r"CFrame\.new\((?:[^)]{40,})\)")
 _BLENDER_FRA_RE = re.compile(r"^\s*(?:Fra:\d+\s+Mem:|Time:\d+:\d+|Append frame \d+|\d+:\d+\.\d+\s+render\s+\|\s+Saved:)", re.IGNORECASE)
 _BLENDER_SAVED_RE = re.compile(r"Saved:\s*'([^']+)'")
 _FFMPEG_PROG_RE = re.compile(r"^\s*(?:frame=\s*\d+\s+fps=|size=\s*\d+kB\s+time=)", re.IGNORECASE)
+_UNITY_NOISE_RE = re.compile(
+    r"^\s*(?:Shader compiler:|AssetDatabase\.Refresh|ImportWorker|\[Worker\d+\]|DisplayProgressbar:|"
+    r"Unloading \d+ unused Assets|RefreshInfo:|Start importing )",
+    re.IGNORECASE,
+)
+_UNREAL_NOISE_RE = re.compile(
+    r"^\s*(?:LogShaderCompilers:|LogCook:\s*Display:|LogDerivedDataCache:|LogPackageName:\s*Display:|"
+    r"LogAssetRegistry:|LogTexture:\s*Display:)",
+    re.IGNORECASE,
+)
+_DOCKER_NOISE_RE = re.compile(
+    r"^\s*(?:#\d+\s+(?:DONE|CACHED|transferring|sha256:|\d+\.\d+s|\[internal\])|"
+    r"[0-9a-f]{12}:\s*(?:Pulling fs layer|Waiting|Verifying Checksum|Download complete|Extracting|Pull complete)|"
+    r"Step \d+/\d+\s*:?\s*---> Using cache)",
+    re.IGNORECASE,
+)
+_CI_TS_RE = re.compile(r"^\s*\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s*")
+_CI_NOISE_RE = re.compile(
+    r"^\s*(?:Downloading |Installing |Unpacking |Compiling |Preparing to unpack |Setting up |Get:\d+\s+http|"
+    r"npm warn deprecated |added \d+ packages in )",
+    re.IGNORECASE,
+)
 _NUM_NORM_RE = re.compile(r"\d+(?:\.\d+)?")
 _QUOTED_NORM_RE = re.compile(r'"[^"]{1,80}"')
-_ERR_KEEP_RE = re.compile(r"\b(error|exception|traceback|failed|fatal|warning|missing font|404|500|403|401)\b", re.IGNORECASE)
+_ERR_KEEP_RE = re.compile(
+    r"\b(error|exception|traceback|failed|fatal|warning|missing font|404|500|403|401|"
+    r"oomkilled|crashloopbackoff|scripterror|nullreferenceexception|assertion failed|ensure condition failed|##\[error\])\b",
+    re.IGNORECASE,
+)
 
 
 def scrub_heavy_blobs(text: str) -> Tuple[str, Dict[str, int]]:
-    """Replace huge base64 data URIs, SVG path strings, and >8-float arrays with compact markers."""
+    """Replace huge base64 data URIs, SVG/Figma path strings, CFrames, and >8-float arrays with compact markers."""
     stats = {"base64": 0, "svg_paths": 0, "float_arrays": 0}
 
     def _rep_b64(m: re.Match) -> str:
@@ -44,14 +91,26 @@ def scrub_heavy_blobs(text: str) -> Tuple[str, Dict[str, int]]:
         stats["svg_paths"] += 1
         return f'd="[svg path omitted: {len(m.group(0)):,} chars]"'
 
+    def _rep_figma(m: re.Match) -> str:
+        stats["svg_paths"] += 1
+        key = m.group(0).split(":", 1)[0]
+        return f'{key}: "[vector geometry omitted: {len(m.group(0)):,} chars]"'
+
     def _rep_floats(m: re.Match) -> str:
         stats["float_arrays"] += 1
         cnt = m.group(0).count(",") + 1
         return f"[{cnt} floats omitted]"
 
-    out = _DATA_URI_RE.sub(_rep_b64, text)
+    def _rep_cframe(m: re.Match) -> str:
+        stats["float_arrays"] += 1
+        return "CFrame.new([matrix omitted])"
+
+    out = _ANSI_RE.sub("", text)
+    out = _DATA_URI_RE.sub(_rep_b64, out)
     out = _SVG_PATH_RE.sub(_rep_svg, out)
+    out = _FIGMA_PATH_RE.sub(_rep_figma, out)
     out = _FLOAT_ARRAY_RE.sub(_rep_floats, out)
+    out = _CFRAME_RE.sub(_rep_cframe, out)
     return out, stats
 
 
@@ -98,15 +157,29 @@ def _collapse_similar_runs(lines: List[str], min_run: int = 5, label: str = "sim
 
 def detect_app(text: str, hint: str = "auto") -> str:
     h = (hint or "auto").strip().lower()
-    if h in ("blender", "photoshop", "chrome", "generic"):
+    if h in SUPPORTED_APPS:
         return h
     sample = text[:6000].lower()
-    if "fra:" in sample or "blender" in sample or "bpy." in sample or "frame=" in sample and "fps=" in sample:
+    if "fra:" in sample or "blender" in sample or "bpy." in sample or ("frame=" in sample and "fps=" in sample):
         return "blender"
+    if "absoluteboundingbox" in sample or "fillgeometry" in sample or "vectorpaths" in sample or "figma" in sample:
+        return "figma"
     if "photoshop" in sample or "blendmode" in sample or "layer #" in sample or ".psd" in sample or "artlayer" in sample:
         return "photoshop"
     if "rootwebarea" in sample or "listitem" in sample or "aria-" in sample or "data:image/" in sample or "statictext" in sample or "uid=" in sample:
         return "chrome"
+    if "assetdatabase" in sample or "shader compiler:" in sample or "importworker" in sample or "unityengine" in sample:
+        return "unity"
+    if "logshadercompilers:" in sample or "logcook:" in sample or "logderiveddatacache:" in sample or "unrealengine" in sample:
+        return "unreal"
+    if "workspace." in sample or "replicatedstorage" in sample or "meshpart" in sample or "cframe.new(" in sample or "roblox" in sample:
+        return "roblox"
+    if "pulling fs layer" in sample or "#1 [internal]" in sample or "crashloopbackoff" in sample or "docker.io/" in sample or "kubectl" in sample:
+        return "docker"
+    if ("|---" in sample or "+---" in sample or " rows)" in sample or "explain analyze" in sample) and ("|" in sample or "select " in sample):
+        return "sql"
+    if "##[group]" in sample or "##[error]" in sample or "npm warn deprecated" in sample or re.search(r"^\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}", sample, re.M):
+        return "ci"
     return "generic"
 
 
@@ -168,7 +241,6 @@ def filter_chrome(text: str) -> Tuple[str, Dict[str, Any]]:
         s = ln.strip()
         if not s:
             continue
-        # Drop pure empty ARIA/DOM wrapper nodes that carry no text or role value
         if re.match(r'^(?:uid=\S+\s+)?(?:generic|none|presentation|StaticText)\s*(?:""|\'\')?$', s):
             empty_wrappers += 1
             continue
@@ -180,15 +252,145 @@ def filter_chrome(text: str) -> Tuple[str, Dict[str, Any]]:
     return "\n".join(out) or "(no output)", meta
 
 
+def filter_figma(text: str) -> Tuple[str, Dict[str, Any]]:
+    text, blob_stats = scrub_heavy_blobs(text)
+    raw_lines = text.replace("\r\n", "\n").splitlines()
+    cleaned: List[str] = []
+    dropped_meta = 0
+    for ln in raw_lines:
+        s = ln.strip()
+        if not s:
+            continue
+        if not _ERR_KEEP_RE.search(s) and re.match(
+            r'^"(?:blendMode|scrollBehavior|isMask|preserveRatio|layoutAlign|layoutGrow|strokeWeight|strokeAlign|opacity|visible)"\s*:',
+            s,
+        ):
+            dropped_meta += 1
+            continue
+        cleaned.append(ln)
+    out, collapsed = _collapse_similar_runs(cleaned, min_run=5, label="figma node rows")
+    if dropped_meta >= 4:
+        out.append(f"[figma: {dropped_meta} boilerplate style/layout keys stripped]")
+    meta = {"app": "figma", "dropped_meta": dropped_meta, "collapsed": collapsed, **blob_stats}
+    return "\n".join(out) or "(no output)", meta
+
+
+def filter_unity(text: str) -> Tuple[str, Dict[str, Any]]:
+    text, blob_stats = scrub_heavy_blobs(text)
+    lines = text.replace("\r\n", "\n").splitlines()
+    cleaned: List[str] = []
+    noise = 0
+    for ln in lines:
+        s = ln.strip()
+        if not s:
+            continue
+        if not _ERR_KEEP_RE.search(s) and _UNITY_NOISE_RE.match(s):
+            noise += 1
+            continue
+        cleaned.append(ln)
+    out, collapsed = _collapse_similar_runs(cleaned, min_run=5, label="unity log lines")
+    if noise:
+        out.append(f"[unity: {noise} shader/import/refresh lines collapsed]")
+    meta = {"app": "unity", "noise_lines": noise, "collapsed": collapsed, **blob_stats}
+    return "\n".join(out) or "(no output)", meta
+
+
+def filter_unreal(text: str) -> Tuple[str, Dict[str, Any]]:
+    text, blob_stats = scrub_heavy_blobs(text)
+    lines = text.replace("\r\n", "\n").splitlines()
+    cleaned: List[str] = []
+    noise = 0
+    for ln in lines:
+        s = ln.strip()
+        if not s:
+            continue
+        if not _ERR_KEEP_RE.search(s) and _UNREAL_NOISE_RE.match(s):
+            noise += 1
+            continue
+        cleaned.append(ln)
+    out, collapsed = _collapse_similar_runs(cleaned, min_run=5, label="unreal log lines")
+    if noise:
+        out.append(f"[unreal: {noise} cook/shader/DDC display lines collapsed]")
+    meta = {"app": "unreal", "noise_lines": noise, "collapsed": collapsed, **blob_stats}
+    return "\n".join(out) or "(no output)", meta
+
+
+def filter_roblox(text: str) -> Tuple[str, Dict[str, Any]]:
+    text, blob_stats = scrub_heavy_blobs(text)
+    lines = [ln for ln in text.replace("\r\n", "\n").splitlines() if ln.strip()]
+    out, collapsed = _collapse_similar_runs(lines, min_run=5, label="roblox instance rows")
+    meta = {"app": "roblox", "collapsed": collapsed, **blob_stats}
+    return "\n".join(out) or "(no output)", meta
+
+
+def filter_docker(text: str) -> Tuple[str, Dict[str, Any]]:
+    text, blob_stats = scrub_heavy_blobs(text)
+    lines = text.replace("\r\n", "\n").splitlines()
+    cleaned: List[str] = []
+    layer_noise = 0
+    for ln in lines:
+        s = ln.strip()
+        if not s:
+            continue
+        if not _ERR_KEEP_RE.search(s) and _DOCKER_NOISE_RE.match(s):
+            layer_noise += 1
+            continue
+        cleaned.append(ln)
+    out, collapsed = _collapse_similar_runs(cleaned, min_run=5, label="docker/k8s lines")
+    if layer_noise:
+        out.append(f"[docker: {layer_noise} build/layer progress lines collapsed]")
+    meta = {"app": "docker", "layer_noise": layer_noise, "collapsed": collapsed, **blob_stats}
+    return "\n".join(out) or "(no output)", meta
+
+
+def filter_sql(text: str) -> Tuple[str, Dict[str, Any]]:
+    text, blob_stats = scrub_heavy_blobs(text)
+    lines = [ln for ln in text.replace("\r\n", "\n").splitlines() if ln.strip()]
+    out, collapsed = _collapse_similar_runs(lines, min_run=5, label="SQL result rows")
+    meta = {"app": "sql", "collapsed": collapsed, **blob_stats}
+    return "\n".join(out) or "(no output)", meta
+
+
+def filter_ci(text: str) -> Tuple[str, Dict[str, Any]]:
+    text, blob_stats = scrub_heavy_blobs(text)
+    lines = text.replace("\r\n", "\n").splitlines()
+    cleaned: List[str] = []
+    noise = 0
+    for ln in lines:
+        s = _CI_TS_RE.sub("", ln).strip()
+        if not s:
+            continue
+        if not _ERR_KEEP_RE.search(s) and _CI_NOISE_RE.match(s):
+            noise += 1
+            continue
+        cleaned.append(s)
+    out, collapsed = _collapse_similar_runs(cleaned, min_run=5, label="CI log lines")
+    if noise:
+        out.append(f"[ci: {noise} download/install/deprecation lines collapsed]")
+    meta = {"app": "ci", "noise_lines": noise, "collapsed": collapsed, **blob_stats}
+    return "\n".join(out) or "(no output)", meta
+
+
+_FILTER_DISPATCH = {
+    "blender": filter_blender,
+    "photoshop": filter_photoshop,
+    "chrome": filter_chrome,
+    "figma": filter_figma,
+    "unity": filter_unity,
+    "unreal": filter_unreal,
+    "roblox": filter_roblox,
+    "docker": filter_docker,
+    "sql": filter_sql,
+    "ci": filter_ci,
+}
+
+
 def filter_payload(text: str, app: str = "auto") -> Tuple[str, Dict[str, Any]]:
     raw_tok = vc.estimate_tokens(text)
     resolved = detect_app(text, hint=app)
-    if resolved == "blender":
-        out, meta = filter_blender(text)
-    elif resolved == "photoshop":
-        out, meta = filter_photoshop(text)
-    elif resolved == "chrome":
-        out, meta = filter_chrome(text)
+    fn = _FILTER_DISPATCH.get(resolved)
+    if fn is not None:
+        out, meta = fn(text)
     else:
         scrubbed, blob_stats = scrub_heavy_blobs(text)
         lines = [ln for ln in scrubbed.replace("\r\n", "\n").splitlines() if ln.strip()]
@@ -203,9 +405,11 @@ def filter_payload(text: str, app: str = "auto") -> Tuple[str, Dict[str, Any]]:
 
 def main(argv: Optional[List[str]] = None) -> int:
     vc.configure_stdio()
-    p = argparse.ArgumentParser(description="Compress Blender, Photoshop, or Chrome/DOM payloads & logs.")
+    p = argparse.ArgumentParser(
+        description="Compress Blender, Photoshop, Chrome, Figma, Unity, Unreal, Roblox, Docker, SQL, and CI payloads/logs."
+    )
     p.add_argument("target", nargs="?", default="-", help="File path to filter, or '-' for stdin")
-    p.add_argument("--app", default="auto", choices=["auto", "blender", "photoshop", "chrome", "generic"])
+    p.add_argument("--app", default="auto", choices=["auto", *SUPPORTED_APPS])
     args = p.parse_args(argv)
     if args.target == "-":
         raw = sys.stdin.read()

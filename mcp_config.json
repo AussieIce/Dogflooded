@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "vibe_overdrive": {
+    "dogflooded": {
       "command": "python",
       "args": ["vibe_mcp_server.py"],
       "env": {

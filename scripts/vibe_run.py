@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vibe_run.py - Smart Command Runner & Stdout/Stderr Compressor for Vibe Overdrive.
+"""vibe_run.py - Smart Command Runner & Stdout/Stderr Compressor for Dogflooded.
 
 Executes shell/CLI commands, preserves exact exit codes, archives full raw output
 to <root>/.vibe/logs/ when compressed or failed, and emits ultra-compact,
@@ -29,7 +29,10 @@ import vibe_common  # noqa: E402
 # Constants & Regexes
 # ---------------------------------------------------------------------------
 
-VALID_MODES = ("auto", "test", "build", "git", "lint", "install", "raw")
+VALID_MODES = (
+    "auto", "test", "build", "git", "lint", "install", "raw",
+    "blender", "photoshop", "chrome", "figma", "unity", "unreal", "roblox", "docker", "sql", "ci",
+)
 
 LIB_FRAME_MARKERS = (
     "node_modules",
@@ -334,7 +337,7 @@ def detect_mode(cmd_str: str) -> str:
     if first in build_bins or any(p in s for p in build_phrases):
         return "build"
 
-    # Connected creative / browser apps (Blender, FFmpeg, Photoshop/PSD, Chrome/Playwright)
+    # Connected creative, browser, game-engine, container, DB, and CI apps (10 apps)
     blender_bins = {"blender", "ffmpeg", "ffprobe"}
     if first in blender_bins or " blender " in s or "blender.exe" in s or " ffmpeg " in s:
         return "blender"
@@ -346,6 +349,31 @@ def detect_mode(cmd_str: str) -> str:
     chrome_bins = {"chrome", "chromium", "playwright", "lighthouse"}
     if first in chrome_bins or "chrome-devtools" in s or "puppeteer" in s or "lighthouse " in s:
         return "chrome"
+
+    if first == "figma" or "figma" in s:
+        return "figma"
+
+    unity_bins = {"unity", "unityeditor"}
+    if first in unity_bins or "unity.exe" in s or "-batchmode" in s and "unity" in s:
+        return "unity"
+
+    unreal_bins = {"unrealcmd", "unrealeditor", "unrealeditor-cmd", "uat", "runuat"}
+    if first in unreal_bins or "unrealbuildtool" in s or "unrealeditor" in s:
+        return "unreal"
+
+    if first in {"rojo", "lune", "rbxcloud"} or "roblox" in s:
+        return "roblox"
+
+    docker_bins = {"docker", "docker-compose", "podman", "kubectl", "helm", "minikube"}
+    if first in docker_bins or " docker " in s or " kubectl " in s:
+        return "docker"
+
+    sql_bins = {"psql", "mysql", "sqlite3", "bq", "duckdb", "clickhouse-client", "supabase"}
+    if first in sql_bins or " psql " in s or " sqlite3 " in s or " supabase db " in s:
+        return "sql"
+
+    if first == "gh" and (" run " in s or " workflow " in s):
+        return "ci"
 
     return "generic"
 
@@ -1148,7 +1176,7 @@ def compress_output(
         out_lines, comp, sub_meta = compress_git(lines, cmd_str, exit_code, max_lines, budget_tokens)
     elif resolved_mode == "install":
         out_lines, comp, sub_meta = compress_install(lines, exit_code, max_lines, budget_tokens)
-    elif resolved_mode in ("blender", "photoshop", "chrome"):
+    elif resolved_mode in ("blender", "photoshop", "chrome", "figma", "unity", "unreal", "roblox", "docker", "sql", "ci"):
         import vibe_app_filter
         filt_txt, app_meta = vibe_app_filter.filter_payload("\n".join(lines), app=resolved_mode)
         out_lines, truncated = enforce_limits(filt_txt.splitlines(), max_lines, budget_tokens)

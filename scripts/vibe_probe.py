@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vibe Overdrive v6 — Zero-Token Localhost Web/API Runtime Smoke Prober.
+"""Dogflooded — Zero-Token Localhost Web/API Runtime Smoke Prober.
 
 Probes an HTTP/HTTPS URL, checks for broken-app markers, verifies same-origin
 <script>/<link rel="stylesheet"> assets (capped at 12), and optionally validates

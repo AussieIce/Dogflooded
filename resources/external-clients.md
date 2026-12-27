@@ -1,13 +1,24 @@
-# Using Vibe Overdrive Outside Antigravity
+# Using Dogflooded Across 12 AI Coding Agents
 
-`vibe_mcp_server.py` speaks standard MCP JSON-RPC 2.0 over stdio (`2024-11-05`, `2025-03-26`, `2025-06-18`) and requires only Python 3.10+ (plus Node.js optionally for TS/JS AST).
+`vibe_mcp_server.py` (`uvx dogflooded`) speaks standard MCP JSON-RPC 2.0 over stdio (`2024-11-05`, `2025-03-26`, `2025-06-18`) and requires only Python 3.10+ (plus Node.js optionally for TS/JS AST).
+
+### Instant 1-Command Config Generator (`v1.8.1`)
+```bash
+python scripts/vibe_setup.py install-mcp --list
+python scripts/vibe_setup.py install-mcp cursor --write
+python scripts/vibe_setup.py install-mcp windsurf --write
+python scripts/vibe_setup.py install-mcp vscode-copilot --write
+python scripts/vibe_setup.py install-mcp opencode --write
+```
+
+Supported clients: `claude-code`, `claude-desktop`, `cursor`, `windsurf`, `codex`, `gemini-cli`, `antigravity`, `vscode-copilot`, `cline`, `roo-code`, `zed`, and `opencode` (works with Grok, DeepSeek, Qwen, Llama, and local models).
 
 ## 0. Make Agents Actually Call Dogflooded (Important)
 
 By default, most coding agents ignore lazy-loaded MCP tools and fall back to built-in `read_file` on every turn. Add this short rule to your `CLAUDE.md`, `AGENTS.md`, or `.cursorrules` so the agent uses Dogflooded where it actually saves context:
 
 ```markdown
-## Dogflooded / Vibe Overdrive v1.8.0 MCP Routing
+## Dogflooded v1.8.1 MCP Routing
 - Before editing code or diagnosing a stack trace, call `vibe_orient(path=".", query="<task or traceback>", autopilot=true)` to get edit-ready AST slices, SHA-256 hashes, caller contracts, and targeted unit-test commands in 1 turn.
 - For code files over **200 lines**, call `vibe_slice` (`signatures_only: true` for API scans, `skeleton: true` to fold large literals, `raw_unredacted: true` for verbatim patch prep) instead of reading whole files.
 - When changing 1–10 lines inside a function across 25+ languages, use `vibe_edit_and_ship` with `{"file": "...", "symbol": "fn", "sub": [["old", "new"]]}` (`targeted_tests: true`) or `vibe_ship(action="dsl", query='@sub ...')` to avoid echoing unchanged lines.
@@ -20,7 +31,7 @@ By default, most coding agents ignore lazy-loaded MCP tools and fall back to bui
 Register the MCP server globally:
 
 ```bash
-claude mcp add --scope user vibe-overdrive -- python "/path/to/dogflooded/vibe_mcp_server.py"
+claude mcp add --scope user dogflooded -- python "/path/to/dogflooded/vibe_mcp_server.py"
 ```
 
 Or add to a project's `.mcp.json`:
@@ -28,7 +39,7 @@ Or add to a project's `.mcp.json`:
 ```json
 {
   "mcpServers": {
-    "vibe-overdrive": {
+    "dogflooded": {
       "command": "python",
       "args": ["/path/to/dogflooded/vibe_mcp_server.py"],
       "env": {
@@ -40,7 +51,7 @@ Or add to a project's `.mcp.json`:
 }
 ```
 
-Optional: copy `plugins/vibe-overdrive/rules/AGENTS.md` into your `CLAUDE.md` (or `~/.claude/CLAUDE.md`) to keep the pushback and safe-MCP rules active.
+Optional: copy `plugins/dogflooded/rules/AGENTS.md` into your `CLAUDE.md` (or `~/.claude/CLAUDE.md`) to keep the pushback and safe-MCP rules active.
 
 ## 2. Claude Desktop
 
@@ -49,7 +60,7 @@ Add to `%APPDATA%\Claude\claude_desktop_config.json` (Windows) or `~/Library/App
 ```json
 {
   "mcpServers": {
-    "vibe-overdrive": {
+    "dogflooded": {
       "command": "python",
       "args": ["/path/to/dogflooded/vibe_mcp_server.py"],
       "env": {
@@ -66,16 +77,16 @@ Add to `%APPDATA%\Claude\claude_desktop_config.json` (Windows) or `~/Library/App
 Add to `~/.codex/config.toml`:
 
 ```toml
-[mcp_servers.vibe_overdrive]
+[mcp_servers.dogflooded]
 command = "python"
 args = ["/path/to/dogflooded/vibe_mcp_server.py"]
 
-[mcp_servers.vibe_overdrive.env]
+[mcp_servers.dogflooded.env]
 PYTHONUNBUFFERED = "1"
 VIBE_SCRIPTS_DIR = "/path/to/dogflooded/scripts"
 ```
 
-Optional: copy `plugins/vibe-overdrive/rules/AGENTS.md` into `~/.codex/AGENTS.md` or your repo's `AGENTS.md`.
+Optional: copy `plugins/dogflooded/rules/AGENTS.md` into `~/.codex/AGENTS.md` or your repo's `AGENTS.md`.
 
 ## 4. Cursor
 
@@ -84,7 +95,7 @@ Add to `.cursor/mcp.json` (or `~/.cursor/mcp.json`):
 ```json
 {
   "mcpServers": {
-    "vibe-overdrive": {
+    "dogflooded": {
       "command": "python",
       "args": ["/path/to/dogflooded/vibe_mcp_server.py"],
       "env": {
@@ -101,7 +112,7 @@ Add to `.cursor/mcp.json` (or `~/.cursor/mcp.json`):
 Put `vibe_mcp_server.py` and the `scripts/` folder side by side in any directory:
 
 ```text
-vibe-overdrive-portable/
+dogflooded-portable/
 ├── vibe_mcp_server.py
 └── scripts/
 ```
@@ -109,9 +120,9 @@ vibe-overdrive-portable/
 `vibe_mcp_server.py` checks in order:
 1. `VIBE_SCRIPTS_DIR` environment variable
 2. Sibling `./scripts` next to `vibe_mcp_server.py`
-3. `~/.gemini/config/skills/vibe-overdrive/scripts`
-4. `~/.claude/skills/vibe-overdrive/scripts`
-5. `~/.codex/skills/vibe-overdrive/scripts`
+3. `~/.gemini/config/skills/dogflooded/scripts`
+4. `~/.claude/skills/dogflooded/scripts`
+5. `~/.codex/skills/dogflooded/scripts`
 
 ## 6. Provider Pricing Presets (`vibe_split.py`)
 

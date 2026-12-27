@@ -390,7 +390,7 @@ def bench_task_autopilot_and_grounding() -> Dict[str, Any]:
     ap_facts_ok = (
         ("def check_signature_drift" in ap_out)
         and ("vibe_apply.py" in ap_out)
-        and ("test_vibe_overdrive.py" in ap_out)
+        and ("test_dogflooded.py" in ap_out)
     )
     assert ap_facts_ok, "Autopilot missed required pre-edit facts"
 

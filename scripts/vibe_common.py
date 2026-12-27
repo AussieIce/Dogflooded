@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared utilities for Vibe Overdrive token-compression and code-intelligence scripts.
+"""Shared utilities for Dogflooded token-compression and code-intelligence scripts.
 
 Strictly Python 3.8+ compatible, zero external dependencies, Windows & Unix safe.
 """
@@ -365,7 +365,7 @@ def ensure_vibe_dir(root: Path) -> Path:
         gitignore = vibe_dir / ".gitignore"
         if not gitignore.exists():
             gitignore.write_text(
-                "# Ignore ephemeral Vibe Overdrive logs & telemetry\n"
+                "# Ignore ephemeral Dogflooded logs & telemetry\n"
                 "logs/\n"
                 "telemetry.jsonl\n"
                 "index.json\n",

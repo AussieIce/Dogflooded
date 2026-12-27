@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vibe Overdrive v6 Hardened — Zero-Token Local CWE Security & Silent-Bug Analyzer.
+"""Dogflooded Hardened — Zero-Token Local CWE Security & Silent-Bug Analyzer.
 
 Deterministically catches real CWE vulnerabilities, supply-chain traps, and silent bugs
 across Python, JS/TS/JSX/TSX, Go, Rust, and project manifests in <100ms — 0 LLM tokens.

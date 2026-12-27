@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-token WCAG-verified design system & theme generator for Vibe Overdrive.
+"""Zero-token WCAG-verified design system & theme generator for Dogflooded.
 
 Deterministically generates cohesive, mathematically WCAG 2.1 AA/AAA-verified
 design tokens (CSS, Tailwind v4, JSON, or compact AI summary) directly to disk
@@ -920,7 +920,7 @@ def _render_base_reset() -> List[str]:
 def render_css(spec: Dict[str, Any]) -> str:
     """Render standard CSS custom properties + base reset utilities."""
     lines: List[str] = [
-        "/* Vibe Overdrive Design System — theme: {} | mode: {} */".format(
+        "/* Dogflooded Design System — theme: {} | mode: {} */".format(
             spec["theme"], spec["mode"]
         ),
         "/* {} */".format(spec["tagline"]),
@@ -956,7 +956,7 @@ def render_css(spec: Dict[str, Any]) -> str:
 def render_tailwind(spec: Dict[str, Any]) -> str:
     """Render Tailwind v4 @theme block + CSS variable bindings."""
     lines: List[str] = [
-        "/* Vibe Overdrive Tailwind v4 Theme — theme: {} | mode: {} */".format(
+        "/* Dogflooded Tailwind v4 Theme — theme: {} | mode: {} */".format(
             spec["theme"], spec["mode"]
         ),
         '/* Google Fonts: <link rel="stylesheet" href="{}"> */'.format(

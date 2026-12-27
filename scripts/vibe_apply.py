@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vibe Overdrive v5 Zero-Waste — Atomic Multi-File Patch + 1-Turn Ship Gate.
+"""Dogflooded Zero-Waste — Atomic Multi-File Patch + 1-Turn Ship Gate.
 
 Collapses multi-file edits (exact search/replace, multi-op edits, file writes,
 and deletions) + rollback snapshotting + `vibe_ship` pre-flight gate into ONE

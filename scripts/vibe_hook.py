@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Optional Antigravity lifecycle hook handler for Vibe Overdrive (v6 Hardened).
+"""Optional Antigravity lifecycle hook handler for Dogflooded (v6 Hardened).
 
 Implements Antigravity's strict camelCase protojson stdin/stdout contract:
   - --event session-start : Injects a tiny <45-token v6 reminder pointing to vibe.py.
@@ -499,7 +499,7 @@ def handle_stop_gate(
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vibe_hook.py",
-        description="Optional Antigravity lifecycle hook handler for Vibe Overdrive v6 (fail-open).",
+        description="Optional Antigravity lifecycle hook handler for Dogflooded (fail-open).",
     )
     parser.add_argument(
         "--event",

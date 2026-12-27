@@ -664,7 +664,7 @@ def _cmd_delete(args: argparse.Namespace) -> int:
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vibe_memory.py",
-        description="Persistent Reflexion & Invariant Memory Bank for Vibe Overdrive.",
+        description="Persistent Reflexion & Invariant Memory Bank for Dogflooded.",
     )
     sub = parser.add_subparsers(dest="cmd", metavar="COMMAND")
 

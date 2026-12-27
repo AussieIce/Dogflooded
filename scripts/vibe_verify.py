@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vibe_verify.py - Unified Auto-Detecting Quality & Verification Gate for Vibe Overdrive.
+"""vibe_verify.py - Unified Auto-Detecting Quality & Verification Gate for Dogflooded.
 
 Auto-detects project stack(s) (Node/TS, Python, Rust, Go, Dart/Flutter), executes
 all relevant verification checks (syntax, typecheck, lint, test) in one pass,

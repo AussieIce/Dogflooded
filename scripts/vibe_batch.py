@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """vibe_batch.py — 1-Turn Multi-Engine Local Pipeline Runner.
 
-Executes a sequence of local Vibe Overdrive engines (context, map, trace,
+Executes a sequence of local Dogflooded engines (context, map, trace,
 hotspots, cycles, audit, slice, slice-min, search, search-defs, state, memory)
 in ONE single shell call and ONE model turn with proportional token-budget
 allocation, cross-step deduplication, and a single combined savings footer.

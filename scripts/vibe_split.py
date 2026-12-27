@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """vibe_split.py — AST Semantic Sharding, Complexity-Aware Model Tier Routing & BPE Wire Compactor.
 
-Vibe Overdrive v6 Token-Splitting Engine:
+Dogflooded Token-Splitting Engine:
   1. shard <path_or_file>  AST-boundary sharding (never cuts mid-function) + complexity/security tier routing
   2. compact [file_or_-]   Lossless BPE-aware wire compactor (path prefix factoring + ASCII noise stripping)
   3. experiment [path]     Live 3-way quantitative cost experiment (Monolithic vs v5 vs v6 Token-Split Hybrid)
@@ -1192,7 +1192,7 @@ def run_experiment(
 def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="vibe_split.py",
-        description="Vibe Overdrive v6 Token-Splitting, AST Sharding & BPE Wire Compaction Engine.",
+        description="Dogflooded Token-Splitting, AST Sharding & BPE Wire Compaction Engine.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 

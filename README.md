@@ -3,9 +3,9 @@
   <img src="https://raw.githubusercontent.com/AussieIce/Dogflooded/main/assets/logo.gif" width="128" height="128" alt="Dogflooded animated 8-bit pixel-art logo" />
   <h1>Dogflooded</h1>
   <p><strong>Zero-dependency local MCP server for 1-turn AST autopilot, intra-function AST branch slicing, BPE-native symbol/signature extraction, SHA-256 &amp; delta read dedup, zero-echo AST mutations, connected-app log filtering, and AST answer grounding across 25+ languages.</strong></p>
-  <p>Works with Claude Code · Claude Desktop · Cursor · OpenAI Codex · Gemini CLI · Antigravity</p>
+  <p>Works with Claude Code · Claude Desktop · Cursor · Windsurf · OpenAI Codex · Gemini CLI · Antigravity · VS Code Copilot · Cline · Roo Code · Zed · OpenCode (Grok / DeepSeek / Local)</p>
   <p>
-    <a href="https://pypi.org/project/dogflooded/"><img src="https://img.shields.io/badge/PyPI-v1.8.0-0a84ff?style=flat-square" alt="PyPI v1.8.0" /></a>
+    <a href="https://pypi.org/project/dogflooded/"><img src="https://img.shields.io/badge/PyPI-v1.8.1-0a84ff?style=flat-square" alt="PyPI v1.8.1" /></a>
     <a href="https://github.com/AussieIce/Dogflooded/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/AussieIce/Dogflooded/test.yml?style=flat-square&label=tests" alt="Tests" /></a>
     <a href="https://github.com/AussieIce/Dogflooded/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-34c759?style=flat-square" alt="License: MIT" /></a>
     <a href="#requirements"><img src="https://img.shields.io/badge/python-3.10%2B%20stdlib%20only-1c1c1e?style=flat-square" alt="Python 3.10+" /></a>
@@ -37,6 +37,7 @@ Every extra tool turn re-sends your active conversation history, while whole-fil
 - **BPE-Native Un-Numbered Slicing, Deep AST X-Ray Skeletons & Intra-Function Branch Focus (`file::Sym?focus`, `v1.8.0`)** — Eliminates per-line `1255| ` prefixes by default on AST symbol slices so tokenizers preserve native `\n    ` single-token indentation merges (**`-82.0%` median verbatim slice** and **`-85.8%` median `skeleton+minify` slice** vs. whole files across all `31/31` repo files `>= 200L`, directly copy-pasteable for edits; opt-in `numbered=true` when line prefixes are needed). For 200–500 line monster functions, `file.py::BigFn?keyword` prunes unrelated AST `if/elif/for/try` branches (**`2,656 → 310` `o200k_base` tokens, `-88.3%` inside a single 288-line function**).
 - **Zero-Echo AST Mutations (`sub`, `insert_before`, `insert_after`, `delete_symbol`) & `VibeDSL` v2 (`v1.8.0`)** — Patch, insert, or delete code strictly inside an AST symbol's boundaries across **25+ languages** via `{"symbol": "fn", "sub": [["old", "new"]]}` (`50` `o200k_base` request tokens on a 140-line function vs. `2,272` for `symbol+replace`, **`-97.8%` model tool-call request tokens**) or 1-line `VibeDSL @sub` (`40` `o200k_base` request tokens, **`-98.2%`**), verified to produce byte-identical patches with `<1s` targeted unit-test auto-rollback.
 - **Ultra-Lean `1,035`-Token 6-Tool Schema, `46`-Token 1-Line Dedup Receipts & `-92.6%` Post-Edit Delta Dedup (`v1.8.0`)** — All 6 MCP tool definitions serialize to `4,049` bytes (**`1,035` `o200k_base` tokens**, `-47.8%` vs. `v1.7.0`), MCP responses omit vanity telemetry footers, unchanged repeat reads collapse to 1-line receipts (`46` tok, **`-97.3%` median** vs. repeated slice), and post-edit re-slices emit unified `±2`-line hunk deltas (`167` vs. `2,260` tok, **`-92.6%`**).
+- **10 Connected-App Token Filters & 12-Agent 1-Command MCP Installer (`v1.8.1`)** — Auto-detects and compresses noisy logs & MCP payloads from **Blender/FFmpeg, Photoshop/PSD, Chrome/Playwright, Figma, Unity, Unreal Engine, Roblox Studio, Docker/Kubernetes, SQL/Supabase/BigQuery, and GitHub Actions CI** while preserving every error/traceback. Includes `dogflooded-cli setup install-mcp <client> --write` for **12 AI coding agents** (`claude-code`, `claude-desktop`, `cursor`, `windsurf`, `codex`, `gemini-cli`, `antigravity`, `vscode-copilot`, `cline`, `roo-code`, `zed`, `opencode`).
 - **25+ Language Polyglot AST & TS/JS/Go/Rust Caller-Drift + Hazard Guard (`v1.8.0`)** — Zero-dependency symbol extraction across Python, TS/TSX, JS/JSX, Rust, Go, Java, Kotlin, C#, C/C++, Swift, Dart, Scala, Ruby, PHP, SQL, GraphQL, Protobuf, Zig, Elixir, Lua/Luau, R, Shell/PowerShell, HTML/Vue/Svelte, CSS/SCSS, and JSON/YAML/TOML, plus `contract_warn` caller arity drift and bug-hazard grounding (`143` `o200k_base` tokens vs. `599` manual `rg`+caller lookup, **`-76.1%`**).
 
 ---
@@ -64,9 +65,16 @@ dogflooded-cli --help
 ```
 
 <details>
-<summary><strong>Setup for Claude Desktop, Cursor, OpenAI Codex, Gemini CLI &amp; Antigravity</strong></summary>
+<summary><strong>Setup for all 12 AI Coding Agents (Claude, Cursor, Windsurf, Codex, Gemini CLI, Antigravity, VS Code Copilot, Cline, Roo Code, Zed, OpenCode)</strong></summary>
 
 <br />
+
+Print or auto-install the exact MCP config for any of the 12 supported agents in one command:
+```bash
+dogflooded-cli setup install-mcp --list
+dogflooded-cli setup install-mcp cursor --write
+dogflooded-cli setup install-mcp opencode --write
+```
 
 See [`resources/external-clients.md`](https://github.com/AussieIce/Dogflooded/blob/main/resources/external-clients.md) for copy-paste JSON/TOML configs **plus the short `CLAUDE.md` / `AGENTS.md` / `.cursorrules` routing rule** so your agent automatically uses 1-turn `autopilot`, `vibe_slice`, and symbol-scoped `sub` patches.
 

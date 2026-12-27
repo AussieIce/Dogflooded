@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vibe Overdrive v3 Apex — Zero-Token Production Blueprints & AST Adversarial Test Generator.
+"""Dogflooded Apex — Zero-Token Production Blueprints & AST Adversarial Test Generator.
 
 Writes high-craft vertical-slice blueprints and real AST-derived adversarial test suites
 directly to disk, printing only a tiny manifest + token-savings footer to stdout.
@@ -1121,7 +1121,7 @@ def _generate_react_app_files(name: str, theme: str) -> Dict[str, str]:
     else:
         google_fonts_href = "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
         tokens_css = (
-            "/* Vibe Overdrive Fallback Tokens | WCAG 2.1 AA */\n"
+            "/* Dogflooded Fallback Tokens | WCAG 2.1 AA */\n"
             ':root, [data-theme="dark"] {\n'
             "  --bg-canvas: #0b0d11;\n"
             "  --bg-surface: #12151c;\n"

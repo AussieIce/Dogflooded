@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vibe Overdrive v4 Zero-Waste — 1-Shot Pre-Flight Ship Gate.
+"""Dogflooded Zero-Waste — 1-Shot Pre-Flight Ship Gate.
 
 Collapses end-of-task verification (`vibe_verify`), semantic diff + blast radius + secret audit
 (`vibe_diff`), circular import check (`vibe_graph`), CWE security & silent-bug audit (`vibe_audit`),

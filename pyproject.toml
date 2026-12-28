@@ -38,4 +38,4 @@ py-modules = ["vibe_mcp_server"]
 packages = ["scripts"]
 
 [tool.setuptools.package-data]
-scripts = ["*.mjs", "*.json"]
+scripts = ["*.mjs", "*.json", "SKILL.md", "resources/*.json"]

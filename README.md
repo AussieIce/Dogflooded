@@ -17,12 +17,13 @@
     <a href="#quickstart">Quickstart</a> &nbsp;·&nbsp;
     <a href="#benchmarks">Benchmarks</a> &nbsp;·&nbsp;
     <a href="#tools">Tools</a> &nbsp;·&nbsp;
+    <a href="#comparison">Comparison</a> &nbsp;·&nbsp;
     <a href="#safety--limits">Safety &amp; Limits</a> &nbsp;·&nbsp;
     <a href="#tests">Tests</a> &nbsp;·&nbsp;
     <a href="#companion-project-catflooded">Catflooded</a>
   </p>
   <br />
-  <img src="https://raw.githubusercontent.com/AussieIce/Dogflooded/main/assets/demo.svg" width="800" alt="Dogflooded v1.8.0 Terminal Demo" />
+  <img src="https://raw.githubusercontent.com/AussieIce/Dogflooded/main/assets/demo.svg" width="800" alt="Dogflooded v1.9.0 Terminal Demo" />
 </div>
 
 <br />
@@ -171,6 +172,19 @@ python benchmarks/run_bench.py /path/to/your/repo --corpus       # Zero-dep audi
 | **Core** | `vibe_ship` | Pre-ship verify gate, **`autopilot`**, **`dsl` (`VibeDSL` 1-turn runner)**, **`ground` AST answer card**, **`verify_answer` draft fact-checker**, `compact` handoff + dedup flush, `filter_payload`, `session_audit`, diff, `token_tree`, meter, and AST sharding |
 | **Optional** | `vibe_run` | Timeout-protected (`120s`) compressed command runner with stack-trace folding, auto-detected **18 connected-app profiles** (even inside wrapper scripts, UTF-8 & Windows UTF-16LE), `cwd`/`path` support, and localhost smoke probe |
 | **Optional** | `vibe_generate` | Deterministic WCAG design tokens, project blueprints, and AST-derived test stubs |
+
+---
+
+## Comparison
+
+Honest tradeoffs against common alternatives:
+
+| Approach | Zero Dependencies | 1-Turn AST Autopilot | Zero-Echo AST Edits | Connected-App Log Filters | Where Alternatives Win |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **Dogflooded (MIT)** | Yes (stdlib) | Yes (25+ languages) | Yes (`symbol + sub` / `VibeDSL`) | Yes (18 apps + wrapper probing) | Best for cutting AI coding token spend and noisy tool logs across any MCP client |
+| **Raw `rg` + Whole-File Reads** | Yes (built-in) | No (3–5 turns) | No (re-emits context lines) | No (raw stdout floods context) | Simpler for tiny `<150`-line files, configs, or quick 1-off grep lookups |
+| **Cloud / Hosted Indexers** | No (API / account) | Varies (embedding RAG) | No (read-only retrieval) | No | Better for semantic search across massive monorepos with external docs |
+| **Catflooded (Companion Repo)** | Yes (stdlib) | N/A (growth engine) | N/A | N/A | Use **Dogflooded** to **build & ship code** with -75% to -98% fewer tokens; use [Catflooded](https://github.com/AussieIce/Catflooded) to **audit & launch** what you built |
 
 ---
 

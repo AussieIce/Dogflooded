@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 450" width="820" height="450" role="img" aria-label="Dogflooded v1.8.0 Terminal Demo">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 450" width="820" height="450" role="img" aria-label="Dogflooded v1.9.0 Terminal Demo">
   <defs>
     <style>
       .bg { fill: #0d1117; }
@@ -36,7 +36,7 @@
   <circle cx="20" cy="18" r="5.5" fill="#ff5f56"/>
   <circle cx="38" cy="18" r="5.5" fill="#ffbd2e"/>
   <circle cx="56" cy="18" r="5.5" fill="#27c93f"/>
-  <text x="410" y="22" text-anchor="middle" class="title">dogflooded v1.8.0 — 1-turn AST autopilot, VibeDSL micro-patches &amp; 3-tier o200k_base verified suite</text>
+  <text x="410" y="22" text-anchor="middle" class="title">dogflooded v1.9.0 — 1-turn AST autopilot, VibeDSL micro-patches &amp; 18 connected-app filters</text>
 
   <!-- Step 1: 1-Turn Task Autopilot -->
   <g class="line l1">
@@ -70,7 +70,7 @@
   </g>
   <g class="line l10">
     <text x="20" y="290" class="mono cyan">1. compute_savings [cite: scripts/vibe_common.py:L379-L392]  pos_args=2..2 | callers: 4</text>
-    <text x="20" y="308" class="mono green">✓ 143 o200k tok vs 599 manual rg+callers (-76.1%) · 1,035-tok 6-tool schema · 48/48 tests PASS</text>
+    <text x="20" y="308" class="mono green">✓ 143 o200k tok vs 599 manual rg+callers (-76.1%) · 18 connected apps · 52/52 tests PASS</text>
   </g>
 
   <!-- Step 5: Corpus Census & Repeat Receipts -->

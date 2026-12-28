@@ -192,3 +192,9 @@ python benchmarks/run_bench.py /path/to/your/repo --corpus       # Zero-dep audi
 ```bash
 python -m unittest discover -s tests -v
 ```
+
+---
+
+## Sibling Project
+
+- **[Catflooded](https://github.com/AussieIce/Catflooded)** — Zero-dependency growth marketing engine, live Trend Radar (HN, GitHub, Reddit, Dev.to), Viral Post Deconstructor, 100-point GitHub Repo Auditor, and Anti-Slop Copy Linter. Build & ship with **Dogflooded**; audit & launch with **Catflooded**.

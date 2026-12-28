@@ -776,6 +776,20 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             self.assertEqual(errs, [])
             self.assertIn("return s.items[id], true", plan[0]["final"])
 
+    @unittest.skipIf(os.name == "nt", "pipefail is POSIX shell behaviour")
+    def test_vibe_run_piped_red_suite_reports_fail_not_ok(self) -> None:
+        # Regression: "pytest -q | tail -5" reported [OK exit=0] on a red
+        # suite because the pipeline exit code was tail's. Failing test name
+        # must also survive (trailing tail stage is stripped before digest).
+        cmd = (
+            "python3 -c \"import sys; "
+            "[print('test_ok_%d PASSED' % i) for i in range(30)]; "
+            "print('test_widget_broken FAILED'); sys.exit(1)\" | tail -5"
+        )
+        rc, out, _ = vibe_run.run_command_capture(cmd)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("test_widget_broken", out)
+
     def test_vibe_run_argv_list_prevents_shell_injection(self) -> None:
         rc, out, _ = vibe_run.run_command_capture(
             [sys.executable, "-c", "import sys; print(sys.argv[1])", "safe & echo INJECTED"],

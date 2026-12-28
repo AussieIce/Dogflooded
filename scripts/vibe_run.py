@@ -1305,7 +1305,22 @@ def run_command_capture(
         popen_kw["start_new_session"] = True
     try:
         if isinstance(cmd, str):
-            proc = subprocess.Popen(cmd, shell=True, **popen_kw)
+            shell_cmd = cmd
+            if os.name != "nt":
+                # Agents commonly pipe through tail/head ("pytest -q | tail -5").
+                # Without pipefail the pipeline reports tail's exit code (0), so a
+                # red suite reads as [OK exit=0]. Strip a trailing tail/head stage
+                # (the digest bounds output itself, and full output keeps failing
+                # test names) and run under bash pipefail so any stage failing
+                # fails the pipeline.
+                shell_cmd = re.sub(
+                    r"\|\s*(?:tail|head)(?:\s+-\S+)*\s*$", "", shell_cmd
+                )
+                bash = shutil.which("bash")
+                if bash:
+                    popen_kw["executable"] = bash
+                    shell_cmd = "set -o pipefail; " + shell_cmd
+            proc = subprocess.Popen(shell_cmd, shell=True, **popen_kw)
         else:
             argv = _resolve_windows_exe(list(cmd))
             proc = subprocess.Popen(argv, shell=False, **popen_kw)

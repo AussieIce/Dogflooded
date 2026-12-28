@@ -776,6 +776,19 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             self.assertEqual(errs, [])
             self.assertIn("return s.items[id], true", plan[0]["final"])
 
+    def test_packaging_ships_skill_and_hooks_for_doctor(self) -> None:
+        # Regression: PyPI wheel omitted SKILL.md + hooks template, so
+        # `dogflooded-cli doctor` FAILed on a fresh uvx install.
+        pyproject = (SKILL_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('"SKILL.md"', pyproject)
+        self.assertIn('"resources/*.json"', pyproject)
+        self.assertTrue((SCRIPTS_DIR / "SKILL.md").is_file())
+        self.assertTrue((SCRIPTS_DIR / "resources" / "hooks.dogflooded.json").is_file())
+        import vibe_setup
+
+        self.assertTrue(vibe_setup.SKILL_MD_PATH.is_file())
+        self.assertTrue(vibe_setup.HOOK_TEMPLATE_PATH.is_file())
+
     def test_vibe_run_argv_list_prevents_shell_injection(self) -> None:
         rc, out, _ = vibe_run.run_command_capture(
             [sys.executable, "-c", "import sys; print(sys.argv[1])", "safe & echo INJECTED"],

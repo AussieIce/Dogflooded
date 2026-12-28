@@ -29,6 +29,7 @@ if not MCP_SERVER.is_file():
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import vibe_app_filter  # noqa: E402
 import vibe_apply  # noqa: E402
 import vibe_codemod  # noqa: E402
 import vibe_common  # noqa: E402
@@ -775,6 +776,29 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             )
             self.assertEqual(errs, [])
             self.assertIn("return s.items[id], true", plan[0]["final"])
+
+    def test_blender_progress_line_errors_are_kept(self) -> None:
+        # Regression: errors sharing a progress line were dropped by the
+        # Saved:/Fra:/ffmpeg-progress rules, which had no error guard.
+        raw = "\n".join(
+            [
+                "Fra:100 Mem:12.0M | Rendering",
+                "Fra:101 Mem:12.1M | Error: missing shader",
+                "Saved: '/tmp/frame_0101.png' Error: disk full failed",
+                "frame=  101 fps=30 q=28.0 Error: encoder failed",
+                "Fra:102 Mem:12.2M | Rendering",
+            ]
+        )
+        out, _meta = vibe_app_filter.filter_blender(raw)
+        self.assertIn("missing shader", out)
+        self.assertIn("disk full", out)
+        self.assertIn("encoder failed", out)
+
+    def test_keywordless_errors_survive_similar_run_collapse(self) -> None:
+        lines = ["worker heartbeat ok %d" % i for i in range(8)]
+        lines.insert(4, "worker heartbeat Segmentation fault (core dumped)")
+        out, _meta = vibe_app_filter.filter_payload("\n".join(lines), app="generic")
+        self.assertIn("Segmentation fault", out)
 
     def test_vibe_run_argv_list_prevents_shell_injection(self) -> None:
         rc, out, _ = vibe_run.run_command_capture(

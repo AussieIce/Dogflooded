@@ -126,7 +126,8 @@ _NUM_NORM_RE = re.compile(r"\d+(?:\.\d+)?")
 _QUOTED_NORM_RE = re.compile(r'"[^"]{1,80}"')
 _ERR_KEEP_RE = re.compile(
     r"\b(error|exception|traceback|failed|fatal|warning|missing font|404|500|403|401|"
-    r"oomkilled|crashloopbackoff|scripterror|nullreferenceexception|assertion failed|ensure condition failed|##\[error\])\b",
+    r"oomkilled|crashloopbackoff|scripterror|nullreferenceexception|assertion failed|ensure condition failed|##\[error\]|"
+    r"segfault|segmentation fault|killed|permission denied|access denied|disk full|out of memory|no space left)\b",
     re.IGNORECASE,
 )
 
@@ -318,17 +319,17 @@ def filter_blender(text: str) -> Tuple[str, Dict[str, Any]]:
         if not s:
             continue
         m_saved = _BLENDER_SAVED_RE.search(s)
-        if m_saved:
+        if m_saved and not _ERR_KEEP_RE.search(s):
             saved_paths.append(m_saved.group(1))
             frame_lines += 1
             continue
         m_ffout = _FFMPEG_OUT_RE.match(s)
         if m_ffout:
             ffmpeg_outputs.append(m_ffout.group(1))
-        if _BLENDER_FRA_RE.match(s):
+        if _BLENDER_FRA_RE.match(s) and not _ERR_KEEP_RE.search(s):
             frame_lines += 1
             continue
-        if _FFMPEG_PROG_RE.match(s):
+        if _FFMPEG_PROG_RE.match(s) and not _ERR_KEEP_RE.search(s):
             ffmpeg_lines += 1
             continue
         if "DeprecationWarning:" in s:

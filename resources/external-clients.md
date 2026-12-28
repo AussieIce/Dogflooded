@@ -2,7 +2,7 @@
 
 `vibe_mcp_server.py` (`uvx dogflooded`) speaks standard MCP JSON-RPC 2.0 over stdio (`2024-11-05`, `2025-03-26`, `2025-06-18`) and requires only Python 3.10+ (plus Node.js optionally for TS/JS AST).
 
-### Instant 1-Command Config Generator (`v1.8.2`)
+### Instant 1-Command Config Generator (`v1.9.0`)
 ```bash
 python scripts/vibe_setup.py install-mcp --list
 python scripts/vibe_setup.py install-mcp cursor --write
@@ -18,7 +18,7 @@ Supported clients: `claude-code`, `claude-desktop`, `cursor`, `windsurf`, `codex
 By default, most coding agents ignore lazy-loaded MCP tools and fall back to built-in `read_file` on every turn. Add this short rule to your `CLAUDE.md`, `AGENTS.md`, or `.cursorrules` so the agent uses Dogflooded where it actually saves context:
 
 ```markdown
-## Dogflooded v1.8.2 MCP Routing
+## Dogflooded v1.9.0 MCP Routing
 - Before editing code or diagnosing a stack trace, call `vibe_orient(path=".", query="<task or traceback>", autopilot=true)` to get edit-ready AST slices, SHA-256 hashes, caller contracts, and targeted unit-test commands in 1 turn.
 - For code files over **200 lines**, call `vibe_slice` (`signatures_only: true` for API scans, `skeleton: true` to fold large literals, `raw_unredacted: true` for verbatim patch prep) instead of reading whole files.
 - When changing 1–10 lines inside a function across 25+ languages, use `vibe_edit_and_ship` with `{"file": "...", "symbol": "fn", "sub": [["old", "new"]]}` (`targeted_tests: true`) or `vibe_ship(action="dsl", query='@sub ...')` to avoid echoing unchanged lines.

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "dogflooded"
-version = "1.8.2"
+version = "1.9.0"
 description = "Local zero-dependency MCP server and Python/Node code-intelligence toolkit for 1-turn AST autopilot, symbol/signature slicing, SHA-256 & delta read dedup, symbol-scoped micro-edits, connected-app output compression, and AST answer grounding."
 readme = "README.md"
 license = { file = "LICENSE" }

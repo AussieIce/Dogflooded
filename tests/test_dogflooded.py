@@ -1613,6 +1613,50 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
         self.assertEqual(arts["sequences"][0]["count"], 60)
         self.assertIn("[artifacts: out/preview.png, out/final_reel.mp4 | seq: out/frame_0001.png..out/frame_0060.png (60 frames)]", out)
 
+    def test_v190_eighteen_connected_apps_and_wrapper_autodetect(self):
+        import vibe_app_filter as vaf
+        import vibe_run as vr
+
+        self.assertEqual(len([a for a in vaf.SUPPORTED_APPS if a != "generic"]), 18)
+
+        fixtures = {
+            "xcode": "\n".join([f"CompileSwift normal arm64 File{i}.swift" for i in range(40)] + ["File12.swift:9: error: cannot find 'foo'", "** BUILD FAILED **"]),
+            "android": "\n".join([f"> Task :app:compileTask{i} UP-TO-DATE" for i in range(40)] + ["FATAL EXCEPTION: main NullPointerException"]),
+            "terraform": "\n".join([f"aws_s3_bucket.b{i}: Refreshing state... [id=b-{i}]" for i in range(40)] + ["Plan: 1 to add, 0 to change, 0 to destroy."]),
+            "cloud": "\n".join(['{"Arn": "arn:aws:s3:::demo",'] + [f'"RequestId": "req-{i}",\n"ETag": "etag-{i}",' for i in range(25)] + ['"Status": "Error: AccessDenied"}']),
+            "godot": "\n".join(["Godot Engine v4.3.stable"] + [f"Importing: res://assets/sprite_{i}.png" for i in range(40)] + ["SCRIPT ERROR: Invalid get index 'hp'"]),
+            "davinci": "\n".join(["aerender version 24.0"] + [f"PROGRESS: 0:00:0{i%9}:00 ({i}): 1 Seconds" for i in range(40)] + ["Output To: 'renders/final_cut.mp4'"]),
+            "frontend": "\n".join([f"dist/assets/chunk-{i}.js   12.4 kB | gzip: 4.1 kB" for i in range(40)] + ["transforming (412)", "ERROR: failed to resolve import './missing'"]),
+            "obsidian": "---\n" + "\n".join([f"prop_{i}: val_{i}" for i in range(25)]) + "\n---\n# Vault Note\nSee [[ProjectPlan]]\n" + "\n".join([f"- backlink [[Note{i}]]" for i in range(20)]),
+        }
+        for expected_app, raw in fixtures.items():
+            out, meta = vaf.filter_payload(raw, app="auto")
+            self.assertEqual(meta["app"], expected_app, f"failed app detect for {expected_app}")
+            self.assertGreater(meta["savings_pct"], 40.0, f"weak savings for {expected_app}: {meta}")
+            if expected_app == "davinci":
+                self.assertIn("renders/final_cut.mp4", meta["artifacts"]["deliverables"])
+
+        # Verify vibe_run auto-probes connected-app output even under a generic wrapper command
+        wrapped_out, was_comp, run_meta = vr.compress_output(
+            fixtures["terraform"], mode="auto", cmd_str="python deploy_wrapper.py", exit_code=0
+        )
+        self.assertTrue(was_comp)
+        self.assertEqual(run_meta["mode"], "terraform")
+        self.assertIn("Plan: 1 to add", wrapped_out)
+
+    def test_v190_vibe_run_accepts_path_alias_in_mcp_server(self):
+        import tempfile
+        import vibe_mcp_server as vms
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "hello_marker.txt"
+            p.write_text("marker_ok", encoding="utf-8")
+            out, is_err = vms._handle_vibe_run(
+                {"path": td, "cmd": 'python -c "import os; print(os.path.exists(\'hello_marker.txt\'))"'}
+            )
+            self.assertFalse(is_err, out)
+            self.assertIn("True", out)
+
 
 if __name__ == "__main__":
     unittest.main()

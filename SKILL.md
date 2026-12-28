@@ -1,7 +1,7 @@
 ---
 name: dogflooded
 description: >-
-  Dogflooded v1.8.2: local zero-dependency MCP server and
+  Dogflooded v1.9.0: local zero-dependency MCP server and
   25-language AST code-intelligence toolkit that makes frontier models feel
   like infinite tokens via 1-turn Task Autopilot, VibeDSL micro-patches,
   symbol-scoped `sub` edits (-97.8% edit request tok), post-edit delta slice dedup

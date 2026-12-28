@@ -29,10 +29,10 @@ import vibe_common  # noqa: E402
 # Constants & Regexes
 # ---------------------------------------------------------------------------
 
-VALID_MODES = (
-    "auto", "test", "build", "git", "lint", "install", "raw",
-    "blender", "photoshop", "chrome", "figma", "unity", "unreal", "roblox", "docker", "sql", "ci",
-)
+import vibe_app_filter as _vaf
+
+APP_MODES = tuple(a for a in _vaf.SUPPORTED_APPS if a != "generic")
+VALID_MODES = ("auto", "test", "build", "git", "lint", "install", "raw") + APP_MODES
 
 LIB_FRAME_MARKERS = (
     "node_modules",
@@ -374,6 +374,27 @@ def detect_mode(cmd_str: str) -> str:
 
     if first == "gh" and (" run " in s or " workflow " in s):
         return "ci"
+
+    if first in {"xcodebuild", "xcrun"} or "xcodebuild" in s:
+        return "xcode"
+
+    if first in {"adb", "gradle", "gradlew"} or "./gradlew" in s or "adb logcat" in s:
+        return "android"
+
+    if first in {"terraform", "tofu", "pulumi"} or " terraform " in s:
+        return "terraform"
+
+    if first in {"aws", "gcloud", "az"}:
+        return "cloud"
+
+    if first in {"godot", "godot4"} or "godot" in s:
+        return "godot"
+
+    if first in {"aerender", "resolve"} or "aerender" in s:
+        return "davinci"
+
+    if first == "obsidian" or "obsidian" in s:
+        return "obsidian"
 
     return "generic"
 
@@ -1176,14 +1197,22 @@ def compress_output(
         out_lines, comp, sub_meta = compress_git(lines, cmd_str, exit_code, max_lines, budget_tokens)
     elif resolved_mode == "install":
         out_lines, comp, sub_meta = compress_install(lines, exit_code, max_lines, budget_tokens)
-    elif resolved_mode in ("blender", "photoshop", "chrome", "figma", "unity", "unreal", "roblox", "docker", "sql", "ci"):
-        import vibe_app_filter
-        filt_txt, app_meta = vibe_app_filter.filter_payload("\n".join(lines), app=resolved_mode)
+    elif resolved_mode in APP_MODES:
+        filt_txt, app_meta = _vaf.filter_payload("\n".join(lines), app=resolved_mode)
         out_lines, truncated = enforce_limits(filt_txt.splitlines(), max_lines, budget_tokens)
         comp = True if (truncated or app_meta.get("savings_pct", 0.0) > 5.0) else False
         sub_meta = app_meta
     else:
-        out_lines, comp, sub_meta = compress_generic(lines, exit_code, max_lines, budget_tokens)
+        # Auto-probe connected-app payloads even when invoked via python/node/shell wrapper scripts
+        auto_app = _vaf.detect_app("\n".join(lines), hint="auto") if (mode == "auto" and len(raw_text) > 400) else "generic"
+        if auto_app != "generic":
+            meta["mode"] = auto_app
+            filt_txt, app_meta = _vaf.filter_payload("\n".join(lines), app=auto_app)
+            out_lines, truncated = enforce_limits(filt_txt.splitlines(), max_lines, budget_tokens)
+            comp = True if (truncated or app_meta.get("savings_pct", 0.0) > 5.0) else False
+            sub_meta = app_meta
+        else:
+            out_lines, comp, sub_meta = compress_generic(lines, exit_code, max_lines, budget_tokens)
 
     meta.update(sub_meta)
     if folded_frames:

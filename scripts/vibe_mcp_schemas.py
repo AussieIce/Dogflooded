@@ -104,12 +104,13 @@ TOOL_DEFINITIONS: List[Dict[str, Any]] = [
     },
     {
         "name": "vibe_run",
-        "description": "Compressed shell runner (auto|test|build|git|lint|install|blender|photoshop|chrome|raw) or HTTP probe.",
+        "description": "Compressed shell runner (auto|test|build|git|lint|install|18 connected apps|raw) or HTTP probe.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "cmd": {"type": "string"},
                 "cwd": {"type": "string"},
+                "path": {"type": "string"},
                 "mode": {"type": "string"},
                 "probe_url": {"type": "string"},
                 "probe_api": {"type": "string"},

@@ -4,19 +4,22 @@
   <h1>Dogflooded</h1>
   <p><strong>Zero-dependency local MCP server for 1-turn AST autopilot, intra-function AST branch slicing, BPE-native symbol/signature extraction, SHA-256 &amp; delta read dedup, zero-echo AST mutations, connected-app log filtering, and AST answer grounding across 25+ languages.</strong></p>
   <p>Works with Claude Code · Claude Desktop · Cursor · Windsurf · OpenAI Codex · Gemini CLI · Antigravity · VS Code Copilot · Cline · Roo Code · Zed · OpenCode (Grok / DeepSeek / Local)</p>
+  <p>Pairs with <a href="https://github.com/AussieIce/Catflooded"><strong>Catflooded</strong></a> — zero-dependency OSS growth engine, 100-point Repo Auditor &amp; Anti-Slop Linter</p>
   <p>
     <a href="https://pypi.org/project/dogflooded/"><img src="https://img.shields.io/badge/PyPI-v1.9.0-0a84ff?style=flat-square" alt="PyPI v1.9.0" /></a>
     <a href="https://github.com/AussieIce/Dogflooded/actions/workflows/test.yml"><img src="https://img.shields.io/github/actions/workflow/status/AussieIce/Dogflooded/test.yml?style=flat-square&label=tests" alt="Tests" /></a>
     <a href="https://github.com/AussieIce/Dogflooded/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-34c759?style=flat-square" alt="License: MIT" /></a>
     <a href="#requirements"><img src="https://img.shields.io/badge/python-3.10%2B%20stdlib%20only-1c1c1e?style=flat-square" alt="Python 3.10+" /></a>
     <a href="#quickstart"><img src="https://img.shields.io/badge/MCP-JSON--RPC%202.0-5e5ce6?style=flat-square" alt="MCP Compatible" /></a>
+    <a href="https://github.com/AussieIce/Catflooded"><img src="https://img.shields.io/badge/Companion-Catflooded-ff9f0a?style=flat-square" alt="Companion: Catflooded" /></a>
   </p>
   <p>
     <a href="#quickstart">Quickstart</a> &nbsp;·&nbsp;
     <a href="#benchmarks">Benchmarks</a> &nbsp;·&nbsp;
     <a href="#tools">Tools</a> &nbsp;·&nbsp;
     <a href="#safety--limits">Safety &amp; Limits</a> &nbsp;·&nbsp;
-    <a href="#tests">Tests</a>
+    <a href="#tests">Tests</a> &nbsp;·&nbsp;
+    <a href="#companion-project-catflooded">Catflooded</a>
   </p>
   <br />
   <img src="https://raw.githubusercontent.com/AussieIce/Dogflooded/main/assets/demo.svg" width="800" alt="Dogflooded v1.8.0 Terminal Demo" />
@@ -166,7 +169,7 @@ python benchmarks/run_bench.py /path/to/your/repo --corpus       # Zero-dep audi
 | **Core** | `vibe_slice` | BPE-native un-numbered symbol slicing (`numbered=true` opt-in), **`file::Sym?focus` intra-function AST branch slicing**, `signatures_only=true`, Deep AST X-Ray `skeleton+minify`, **`<2 ms` in-RAM `defs_only` locator**, **post-edit Incremental Delta Dedup**, **2,200-tok MCP Spill-Guard**, and cross-flag SHA-256 dedup |
 | **Core** | `vibe_edit_and_ship` | Atomic multi-file apply/undo (**zero-echo `symbol + sub/insert_before/insert_after/delete_symbol`**, full `symbol` / bottom-to-top `start_line..end_line` edits, `expect_sha256`, **`targeted_tests=true` auto-test gate**, **`contract_warn` caller arity guard**) and dry-run codemods |
 | **Core** | `vibe_ship` | Pre-ship verify gate, **`autopilot`**, **`dsl` (`VibeDSL` 1-turn runner)**, **`ground` AST answer card**, **`verify_answer` draft fact-checker**, `compact` handoff + dedup flush, `filter_payload`, `session_audit`, diff, `token_tree`, meter, and AST sharding |
-| **Optional** | `vibe_run` | Timeout-protected (`120s`) compressed command runner with stack-trace folding, auto-detected `blender`/`photoshop`/`chrome` profiles (UTF-8 & Windows UTF-16LE), and localhost smoke probe |
+| **Optional** | `vibe_run` | Timeout-protected (`120s`) compressed command runner with stack-trace folding, auto-detected **18 connected-app profiles** (even inside wrapper scripts, UTF-8 & Windows UTF-16LE), `cwd`/`path` support, and localhost smoke probe |
 | **Optional** | `vibe_generate` | Deterministic WCAG design tokens, project blueprints, and AST-derived test stubs |
 
 ---
@@ -187,7 +190,7 @@ python benchmarks/run_bench.py /path/to/your/repo --corpus       # Zero-dep audi
 
 ## Tests
 
-48 automated unit tests on Ubuntu and Windows CI (`0` failures, `0` skips):
+52 automated unit tests on Ubuntu and Windows CI (`0` failures, `0` skips):
 
 ```bash
 python -m unittest discover -s tests -v
@@ -195,6 +198,18 @@ python -m unittest discover -s tests -v
 
 ---
 
-## Sibling Project
+## Companion Project: Catflooded
 
-- **[Catflooded](https://github.com/AussieIce/Catflooded)** — Zero-dependency growth marketing engine, live Trend Radar (HN, GitHub, Reddit, Dev.to), Viral Post Deconstructor, 100-point GitHub Repo Auditor, and Anti-Slop Copy Linter. Build & ship with **Dogflooded**; audit & launch with **Catflooded**.
+Built something great with **Dogflooded** and ready to ship it to developers? Pair it with **[Catflooded](https://github.com/AussieIce/Catflooded)** — our zero-dependency open-source growth engine and AI agent skill.
+
+| Stage | Tool | What It Handles |
+| :--- | :--- | :--- |
+| **Build & Ship** | **[Dogflooded](https://github.com/AussieIce/Dogflooded)** | Cut AI coding tokens up to 99%, AST slicing, zero-echo edits, 18 connected-app log filters |
+| **Audit & Launch** | **[Catflooded](https://github.com/AussieIce/Catflooded)** | 100-point GitHub Repo Auditor, Live Trend Radar (HN, GitHub, Reddit, Dev.to), Viral Post Deconstructor & Anti-Slop Copy Linter |
+
+```bash
+# Try Catflooded in one command (MIT · Python 3.8+ stdlib only · zero API keys)
+uvx catflooded --help
+# or
+pip install catflooded
+```

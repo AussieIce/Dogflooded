@@ -244,7 +244,7 @@ class TestMeterAndSplit(unittest.TestCase):
     def test_vibe_batch_caps_raw_baseline_at_repo_size(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            (root / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+            (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
             (root / "a.py").write_text("def alpha(x):\n    return x + 1\n" * 40, encoding="utf-8")
             (root / "b.py").write_text("from a import alpha\ndef beta(y):\n    return alpha(y) * 2\n" * 40, encoding="utf-8")
             p = subprocess.run(
@@ -265,7 +265,7 @@ class TestMeterAndSplit(unittest.TestCase):
     def test_vibe_ship_cached_rerun_logs_zero_saved(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            (root / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+            (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
             (root / "app.py").write_text("def hello():\n    return 'hi'\n", encoding="utf-8")
             cmd = [sys.executable, str(SCRIPTS_DIR / "vibe_ship.py"), str(root), "--fast"]
             p1 = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
@@ -281,9 +281,9 @@ class TestMeterAndSplit(unittest.TestCase):
     def test_vibe_ship_scopes_baseline_to_changed_files_only(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            (root / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+            (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
             # Large unchanged file (~30 KB) + tiny file we edit later
-            (root / "big_unchanged.py").write_text("def noop(x):\n    return x\n" * 1000, encoding="utf-8")
+            (root / "big_unchanged.py").write_text("\n".join("def noop_%d(x):\n    return x" % i for i in range(1000)) + "\n", encoding="utf-8")
             small = root / "small.py"
             small.write_text("def hi():\n    return 1\n", encoding="utf-8")
             cmd = [sys.executable, str(SCRIPTS_DIR / "vibe_ship.py"), str(root), "--fast"]
@@ -302,7 +302,7 @@ class TestMeterAndSplit(unittest.TestCase):
     def test_vibe_graph_failed_trace_logs_zero_savings(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            (root / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+            (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
             (root / "mod.py").write_text("def real_fn():\n    return 42\n" * 50, encoding="utf-8")
             p = subprocess.run(
                 [sys.executable, str(SCRIPTS_DIR / "vibe_graph.py"), "trace", "DoesNotExistSymbol", str(root)],
@@ -775,6 +775,20 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             )
             self.assertEqual(errs, [])
             self.assertIn("return s.items[id], true", plan[0]["final"])
+
+    @unittest.skipIf(os.name == "nt", "pipefail is POSIX shell behaviour")
+    def test_vibe_run_piped_red_suite_reports_fail_not_ok(self) -> None:
+        # Regression: "pytest -q | tail -5" reported [OK exit=0] on a red
+        # suite because the pipeline exit code was tail's. Failing test name
+        # must also survive (trailing tail stage is stripped before digest).
+        cmd = (
+            "python3 -c \"import sys; "
+            "[print('test_ok_%d PASSED' % i) for i in range(30)]; "
+            "print('test_widget_broken FAILED'); sys.exit(1)\" | tail -5"
+        )
+        rc, out, _ = vibe_run.run_command_capture(cmd)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("test_widget_broken", out)
 
     def test_vibe_run_argv_list_prevents_shell_injection(self) -> None:
         rc, out, _ = vibe_run.run_command_capture(

@@ -132,7 +132,7 @@ def execute_dsl(root: Path, program: str) -> Tuple[str, bool]:
                 json.dump({"edits": pending_edits}, tf, ensure_ascii=False)
                 tmp_path = tf.name
             rc, rep = _capture_main(
-                vibe_apply.main, ["apply", str(root), "--spec", tmp_path, "--fast", "--rollback-on-block"]
+                vibe_apply.main, ["apply", str(root), "--spec", tmp_path, "--fast", "--rollback-on-block", "--no-ship"]
             )
             if rc != 0:
                 had_err = True

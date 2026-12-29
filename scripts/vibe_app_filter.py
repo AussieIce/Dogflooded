@@ -125,8 +125,10 @@ _FRONTEND_NOISE_RE = re.compile(
 _NUM_NORM_RE = re.compile(r"\d+(?:\.\d+)?")
 _QUOTED_NORM_RE = re.compile(r'"[^"]{1,80}"')
 _ERR_KEEP_RE = re.compile(
-    r"\b(error|exception|traceback|failed|fatal|warning|missing font|404|500|403|401|"
-    r"oomkilled|crashloopbackoff|scripterror|nullreferenceexception|assertion failed|ensure condition failed|##\[error\])\b",
+    r"(?:##\[error\]|\b(?:error|exception|traceback|failed|fatal|warning|missing font|404|500|403|401|"
+    r"oomkilled|oom-killer|out of memory|crashloopbackoff|scripterror|nullreferenceexception|"
+    r"assertion failed|ensure condition failed|segmentation fault|segfault|core dumped|"
+    r"killed|no space left|disk full|permission denied|access denied)\b)",
     re.IGNORECASE,
 )
 
@@ -317,18 +319,20 @@ def filter_blender(text: str) -> Tuple[str, Dict[str, Any]]:
         s = ln.strip()
         if not s:
             continue
+        has_err = bool(_ERR_KEEP_RE.search(s))
         m_saved = _BLENDER_SAVED_RE.search(s)
         if m_saved:
-            saved_paths.append(m_saved.group(1))
-            frame_lines += 1
-            continue
+            if not has_err:
+                saved_paths.append(m_saved.group(1))
+                frame_lines += 1
+                continue
         m_ffout = _FFMPEG_OUT_RE.match(s)
         if m_ffout:
             ffmpeg_outputs.append(m_ffout.group(1))
-        if _BLENDER_FRA_RE.match(s):
+        if not has_err and _BLENDER_FRA_RE.match(s):
             frame_lines += 1
             continue
-        if _FFMPEG_PROG_RE.match(s):
+        if not has_err and _FFMPEG_PROG_RE.match(s):
             ffmpeg_lines += 1
             continue
         if "DeprecationWarning:" in s:

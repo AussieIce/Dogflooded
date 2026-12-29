@@ -21,8 +21,23 @@ from typing import Any, Dict, List, Optional, Tuple
 
 SCRIPTS_DIR = Path(__file__).resolve().parent
 SKILL_ROOT = SCRIPTS_DIR.parent
-HOOK_TEMPLATE_PATH = SKILL_ROOT / "resources" / "hooks.dogflooded.json"
-SKILL_MD_PATH = SKILL_ROOT / "SKILL.md"
+
+
+def _resolve_bundled_file(*candidates: Path) -> Path:
+    for cand in candidates:
+        if cand.is_file():
+            return cand
+    return candidates[0]
+
+
+HOOK_TEMPLATE_PATH = _resolve_bundled_file(
+    SKILL_ROOT / "resources" / "hooks.dogflooded.json",
+    SCRIPTS_DIR / "resources" / "hooks.dogflooded.json",
+)
+SKILL_MD_PATH = _resolve_bundled_file(
+    SKILL_ROOT / "SKILL.md",
+    SCRIPTS_DIR / "SKILL.md",
+)
 TS_AST_PATH = SCRIPTS_DIR / "vibe_ts_ast.mjs"
 
 sys.path.insert(0, str(SCRIPTS_DIR))

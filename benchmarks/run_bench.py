@@ -454,10 +454,13 @@ def bench_task_surgical_edits() -> Dict[str, Any]:
     """Task C: Model Tool-Call Request Tokens + Byte-Identical Patch Verification across 40L, 140L, 280L functions."""
     cases: List[Dict[str, Any]] = []
     for n_lines in (40, 140, 280):
-        body_lines = ["def transform_payload(items: list[dict], scale: int = 2) -> list[int]:"]
-        for i in range(n_lines - 2):
-            body_lines.append("    step_{} = (len(items) + {}) * scale".format(i, i))
-        body_lines.append("    return [step_0]")
+        body_lines = [
+            "def transform_payload(items: list[dict], scale: int = 2) -> list[int]:",
+            "    acc = 0",
+        ]
+        for i in range(n_lines - 3):
+            body_lines.append("    acc += (len(items) + {}) * scale".format(i))
+        body_lines.append("    return [acc]")
         fn_src = "\n".join(body_lines)
         file_src = "from __future__ import annotations\n\n" + fn_src + "\n"
         new_fn_src = fn_src.replace("scale: int = 2", "scale: int = 4", 1)

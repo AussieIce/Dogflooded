@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dogflooded v1.9.0 — Persistent Local MCP Server (Python 3.10+ stdlib only).
+"""Dogflooded v1.9.1 — Persistent Local MCP Server (Python 3.10+ stdlib only).
 
 Exposes 6 high-ROI native MCP tools backed by the single-source-of-truth engines
 in scripts/, with:
@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Callable, Dict, List, Optional, Set, Tuple
 
 SERVER_NAME = "dogflooded"
-SERVER_VERSION = "1.9.0"
+SERVER_VERSION = "1.9.1"
 DEFAULT_PROTOCOL_VERSION = "2024-11-05"
 SUPPORTED_PROTOCOL_VERSIONS: Tuple[str, ...] = ("2024-11-05", "2025-03-26", "2025-06-18")
 

@@ -1274,6 +1274,27 @@ def _kill_tree(proc: "subprocess.Popen[bytes]") -> None:
             pass
 
 
+_TAIL_HEAD_STAGE_RE = re.compile(
+    r"\|\s*(?:tail|head)(?:\s+(?:-[nc]\s+\+?\d+|--lines=\+?\d+|--bytes=\+?\d+|-\d+))*\s*$"
+)
+
+
+def _normalize_posix_pipeline(cmd: str) -> str:
+    """Strip a redundant trailing `| tail` / `| head` stage on POSIX pipelines.
+
+    Agents frequently wrap test/build runs in `pytest ... | tail -5`, which hides
+    earlier failure headers before `vibe_run`'s own compressor sees them and masks
+    non-zero exit codes when `pipefail` is off.
+    """
+    if "|" not in cmd:
+        return cmd
+    after_last_pipe = cmd.rsplit("|", 1)[-1]
+    if any(tok in after_last_pipe for tok in (";", "&", "\n", "`", "$(")):
+        return cmd
+    stripped = _TAIL_HEAD_STAGE_RE.sub("", cmd).rstrip()
+    return stripped if stripped else cmd
+
+
 def run_command_capture(
     cmd: Union[str, Sequence[str]],
     cwd: Optional[Path] = None,
@@ -1305,7 +1326,14 @@ def run_command_capture(
         popen_kw["start_new_session"] = True
     try:
         if isinstance(cmd, str):
-            proc = subprocess.Popen(cmd, shell=True, **popen_kw)
+            shell_cmd = cmd
+            if os.name != "nt" and "|" in shell_cmd:
+                shell_cmd = _normalize_posix_pipeline(shell_cmd)
+                bash_bin = shutil.which("bash")
+                if bash_bin:
+                    popen_kw["executable"] = bash_bin
+                    shell_cmd = "set -o pipefail; " + shell_cmd
+            proc = subprocess.Popen(shell_cmd, shell=True, **popen_kw)
         else:
             argv = _resolve_windows_exe(list(cmd))
             proc = subprocess.Popen(argv, shell=False, **popen_kw)

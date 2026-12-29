@@ -244,9 +244,17 @@ class TestMeterAndSplit(unittest.TestCase):
     def test_vibe_batch_caps_raw_baseline_at_repo_size(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            (root / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
-            (root / "a.py").write_text("def alpha(x):\n    return x + 1\n" * 40, encoding="utf-8")
-            (root / "b.py").write_text("from a import alpha\ndef beta(y):\n    return alpha(y) * 2\n" * 40, encoding="utf-8")
+            (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+            (root / "a.py").write_text(
+                "\n".join("def alpha_{}(x):\n    return x + 1".format(i) for i in range(40)) + "\n",
+                encoding="utf-8",
+            )
+            (root / "b.py").write_text(
+                "from a import alpha_0\n"
+                + "\n".join("def beta_{}(y):\n    return alpha_0(y) * 2".format(i) for i in range(40))
+                + "\n",
+                encoding="utf-8",
+            )
             p = subprocess.run(
                 [sys.executable, str(SCRIPTS_DIR / "vibe_batch.py"), str(root), "--pipe", "map", "cycles", "audit"],
                 capture_output=True,
@@ -265,7 +273,7 @@ class TestMeterAndSplit(unittest.TestCase):
     def test_vibe_ship_cached_rerun_logs_zero_saved(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            (root / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+            (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
             (root / "app.py").write_text("def hello():\n    return 'hi'\n", encoding="utf-8")
             cmd = [sys.executable, str(SCRIPTS_DIR / "vibe_ship.py"), str(root), "--fast"]
             p1 = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
@@ -281,9 +289,12 @@ class TestMeterAndSplit(unittest.TestCase):
     def test_vibe_ship_scopes_baseline_to_changed_files_only(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            (root / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+            (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
             # Large unchanged file (~30 KB) + tiny file we edit later
-            (root / "big_unchanged.py").write_text("def noop(x):\n    return x\n" * 1000, encoding="utf-8")
+            (root / "big_unchanged.py").write_text(
+                "\n".join("def noop_{}(x):\n    return x".format(i) for i in range(1000)) + "\n",
+                encoding="utf-8",
+            )
             small = root / "small.py"
             small.write_text("def hi():\n    return 1\n", encoding="utf-8")
             cmd = [sys.executable, str(SCRIPTS_DIR / "vibe_ship.py"), str(root), "--fast"]
@@ -783,6 +794,75 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
         )
         self.assertEqual(rc, 0)
         self.assertEqual(out.strip(), "safe & echo INJECTED")
+
+    def test_posix_pipeline_normalizer_strips_trailing_tail_head_safely(self) -> None:
+        self.assertEqual(vibe_run._normalize_posix_pipeline("pytest -q | tail -5"), "pytest -q")
+        self.assertEqual(vibe_run._normalize_posix_pipeline("pytest -q | tail -n 12"), "pytest -q")
+        self.assertEqual(vibe_run._normalize_posix_pipeline("cargo test | head -n 20"), "cargo test")
+        # Never strip compound commands after the last pipe
+        compound = "pytest -q | tail -5; echo done"
+        self.assertEqual(vibe_run._normalize_posix_pipeline(compound), compound)
+        if os.name != "nt":
+            rc, out, _ = vibe_run.run_command_capture(
+                f'"{sys.executable}" -c "import sys; print(\'FAIL test_broken_widget\'); sys.exit(1)" | tail -1',
+                timeout=10,
+            )
+            self.assertNotEqual(rc, 0)
+            self.assertIn("test_broken_widget", out)
+
+    def test_blender_progress_line_errors_and_keywordless_crashes_kept(self) -> None:
+        import vibe_app_filter
+        raw = "\n".join(
+            [
+                "Fra:100 Mem:12.0M | Rendering",
+                "Fra:101 Mem:12.1M | Error: missing shader node",
+                "Saved: '/tmp/frame_0100.png'",
+                "Saved: '/tmp/frame_0101.png' Error: disk full",
+                "frame=  101 fps=30 q=28.0 Error: encoder failed",
+                "Fra:102 Mem:12.2M | Rendering",
+            ]
+        )
+        out, meta = vibe_app_filter.filter_blender(raw)
+        self.assertIn("missing shader node", out)
+        self.assertIn("disk full", out)
+        self.assertIn("encoder failed", out)
+        self.assertEqual(len(meta["artifacts"]["sequences"]), 0)
+        self.assertIn("/tmp/frame_0100.png", meta["artifacts"]["deliverables"])
+
+    def test_keywordless_crash_lines_survive_similar_run_collapse(self) -> None:
+        import vibe_app_filter
+        lines = [f"worker tick ok {i}" for i in range(10)]
+        lines.insert(5, "worker tick Segmentation fault (core dumped)")
+        lines.insert(7, "worker tick Out of memory: Killed process 4122")
+        out, _ = vibe_app_filter.filter_payload("\n".join(lines), app="generic")
+        self.assertIn("Segmentation fault", out)
+        self.assertIn("Out of memory", out)
+
+    def test_bundled_wheel_assets_synced_and_doctor_passes_isolated(self) -> None:
+        import vibe_setup
+        bundled_skill = SCRIPTS_DIR / "SKILL.md"
+        bundled_hooks = SCRIPTS_DIR / "resources" / "hooks.dogflooded.json"
+        self.assertTrue(bundled_skill.is_file())
+        self.assertTrue(bundled_hooks.is_file())
+        self.assertFalse(bundled_skill.is_symlink())
+        self.assertFalse(bundled_hooks.is_symlink())
+        self.assertEqual(
+            bundled_skill.read_text(encoding="utf-8"),
+            (SCRIPTS_DIR.parent / "SKILL.md").read_text(encoding="utf-8"),
+        )
+        self.assertEqual(
+            bundled_hooks.read_text(encoding="utf-8"),
+            (SCRIPTS_DIR.parent / "resources" / "hooks.dogflooded.json").read_text(encoding="utf-8"),
+        )
+        # Simulate installed wheel layout where root SKILL.md / resources do not exist
+        with tempfile.TemporaryDirectory() as td:
+            fake_root = Path(td)
+            resolved_skill = vibe_setup._resolve_bundled_file(fake_root / "SKILL.md", bundled_skill)
+            resolved_hooks = vibe_setup._resolve_bundled_file(
+                fake_root / "resources" / "hooks.dogflooded.json", bundled_hooks
+            )
+            self.assertEqual(resolved_skill, bundled_skill)
+            self.assertEqual(resolved_hooks, bundled_hooks)
 
     def test_ts_ast_parsing_extracts_symbols(self) -> None:
         with tempfile.TemporaryDirectory() as td:

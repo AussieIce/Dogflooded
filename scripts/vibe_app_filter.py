@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dogflooded Connected-App Output & Payload Filter (18 Apps).
+"""Dogflooded Connected-App Output & Payload Filter (20 Apps).
 
 Zero-dependency Python 3.10+ stdlib compressor that strips high-volume noise from
 external apps, engines, mobile/cloud CLIs, databases, CI runners, and MCP servers:
@@ -21,6 +21,8 @@ external apps, engines, mobile/cloud CLIs, databases, CI runners, and MCP server
   - davinci   : After Effects (aerender) / DaVinci Resolve / Premiere frame progress + [artifacts]
   - frontend  : Vite / Webpack / Next.js / Turbo bundle-chunk & module-transform progress spam
   - obsidian  : Obsidian / Notion / Markdown vault YAML frontmatter & repetitive backlink dumps
+  - ml        : PyTorch / TensorFlow / tqdm / HuggingFace / Jupyter epoch & shard progress bars
+  - orm       : Prisma / Drizzle / SQLAlchemy / Alembic verbose SQL query & migration echo floods
 """
 from __future__ import annotations
 
@@ -52,6 +54,8 @@ SUPPORTED_APPS: Tuple[str, ...] = (
     "davinci",
     "frontend",
     "obsidian",
+    "ml",
+    "orm",
     "generic",
 )
 
@@ -120,6 +124,15 @@ _DAVINCI_OUT_RE = re.compile(r"(?:Output To|Rendered to|Writing file|Saved):\s*[
 _FRONTEND_NOISE_RE = re.compile(
     r"^\s*(?:transforming\s*\(\d+\)|✓\s*\d+\s+modules transformed|dist/assets/[^\s]+\s+\d+(?:\.\d+)?\s*kB|"
     r"\[webpack\.Progress\]|\s*✓\s*Compiled\s+/|○\s+Compiling\s+/|asset\s+[^\s]+\s+\d+(?:\.\d+)?\s*KiB)",
+    re.IGNORECASE,
+)
+_TQDM_STEP_RE = re.compile(
+    r"(?:^\s*\d{1,3}%\|[^|]{2,40}\|\s*\d+/\d+\s*\[|^\s*\d+/\d+\s+\[=*>?\.*\]\s*-\s*ETA:)",
+    re.IGNORECASE,
+)
+_ML_DIVERGE_RE = re.compile(r"\b(?:nan|inf|cuda out of memory|cudnn_status|diverged)\b", re.IGNORECASE)
+_ORM_QUERY_RE = re.compile(
+    r"^\s*(?:prisma:query\s+|INFO\s+sqlalchemy\.engine\.Engine\s+(?:SELECT|INSERT|UPDATE|DELETE|BEGIN|COMMIT|ROLLBACK|\[generated in|\[cached since)|drizzle:query\s+)",
     re.IGNORECASE,
 )
 _NUM_NORM_RE = re.compile(r"\d+(?:\.\d+)?")
@@ -244,6 +257,10 @@ def detect_app(text: str, hint: str = "auto") -> str:
         return "docker"
     if "transforming (" in sample or "[webpack.progress]" in sample or "dist/assets/" in sample or "modules transformed" in sample:
         return "frontend"
+    if "it/s]" in sample or "s/it]" in sample or "- eta:" in sample or "epoch " in sample and ("val_loss" in sample or "train_loss" in sample or "%|" in sample):
+        return "ml"
+    if "prisma:query" in sample or "sqlalchemy.engine.engine" in sample or "drizzle:query" in sample:
+        return "orm"
     if ("|---" in sample or "+---" in sample or " rows)" in sample or "explain analyze" in sample) and ("|" in sample or "select " in sample):
         return "sql"
     if ("[[" in sample and "]]" in sample and "---\n" in sample) or "obsidian" in sample:
@@ -694,6 +711,55 @@ def filter_obsidian(text: str) -> Tuple[str, Dict[str, Any]]:
     return "\n".join(out) or "(no output)", meta
 
 
+def filter_ml(text: str) -> Tuple[str, Dict[str, Any]]:
+    text, blob_stats = scrub_heavy_blobs(text)
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").splitlines()
+    cleaned: List[str] = []
+    bars_dropped = 0
+    for ln in lines:
+        s = ln.strip()
+        if not s:
+            continue
+        has_alert = bool(_ERR_KEEP_RE.search(s) or _ML_DIVERGE_RE.search(s))
+        if not has_alert and _TQDM_STEP_RE.search(s):
+            # Keep completed 100% summary lines that carry validation metrics; drop intermediate ticks
+            if "100%|" in s and ("val_" in s.lower() or "eval_" in s.lower()):
+                cleaned.append(ln)
+            else:
+                bars_dropped += 1
+            continue
+        cleaned.append(ln)
+    out, collapsed = _collapse_similar_runs(cleaned, min_run=6, label="training step lines")
+    if bars_dropped:
+        out.append(f"[ml: {bars_dropped} tqdm/step progress lines collapsed]")
+    meta = {"app": "ml", "progress_bars_collapsed": bars_dropped, "collapsed": collapsed, **blob_stats}
+    return "\n".join(out) or "(no output)", meta
+
+
+def filter_orm(text: str) -> Tuple[str, Dict[str, Any]]:
+    text, blob_stats = scrub_heavy_blobs(text)
+    lines = text.replace("\r\n", "\n").splitlines()
+    cleaned: List[str] = []
+    queries_folded = 0
+    kept_samples = 0
+    for ln in lines:
+        s = ln.strip()
+        if not s:
+            continue
+        if not _ERR_KEEP_RE.search(s) and _ORM_QUERY_RE.match(s):
+            queries_folded += 1
+            if kept_samples < 2:
+                kept_samples += 1
+                cleaned.append(ln[:160] + ("..." if len(ln) > 160 else ""))
+            continue
+        cleaned.append(ln)
+    out, collapsed = _collapse_similar_runs(cleaned, min_run=5, label="orm log lines")
+    if queries_folded > kept_samples:
+        out.append(f"[orm: {queries_folded - kept_samples} repetitive SQL query echo lines collapsed]")
+    meta = {"app": "orm", "queries_folded": queries_folded, "collapsed": collapsed, **blob_stats}
+    return "\n".join(out) or "(no output)", meta
+
+
 _FILTER_DISPATCH = {
     "blender": filter_blender,
     "photoshop": filter_photoshop,
@@ -713,6 +779,8 @@ _FILTER_DISPATCH = {
     "davinci": filter_davinci,
     "frontend": filter_frontend,
     "obsidian": filter_obsidian,
+    "ml": filter_ml,
+    "orm": filter_orm,
 }
 
 

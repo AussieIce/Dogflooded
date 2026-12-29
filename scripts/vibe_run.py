@@ -1203,16 +1203,22 @@ def compress_output(
         comp = True if (truncated or app_meta.get("savings_pct", 0.0) > 5.0) else False
         sub_meta = app_meta
     else:
-        # Auto-probe connected-app payloads even when invoked via python/node/shell wrapper scripts
-        auto_app = _vaf.detect_app("\n".join(lines), hint="auto") if (mode == "auto" and len(raw_text) > 400) else "generic"
-        if auto_app != "generic":
-            meta["mode"] = auto_app
-            filt_txt, app_meta = _vaf.filter_payload("\n".join(lines), app=auto_app)
-            out_lines, truncated = enforce_limits(filt_txt.splitlines(), max_lines, budget_tokens)
-            comp = True if (truncated or app_meta.get("savings_pct", 0.0) > 5.0) else False
-            sub_meta = app_meta
+        # Auto-probe wrapped test-runner output first (e.g. `./check.sh` or `python ci.py` running pytest/unittest)
+        joined_probe = "\n".join(lines[:120])
+        if mode == "auto" and len(lines) >= 8 and len(_WRAPPED_TEST_PROBE_RE.findall(joined_probe)) >= 2:
+            meta["mode"] = "test"
+            out_lines, comp, sub_meta = compress_test(lines, exit_code, max_lines, budget_tokens, keep_pass=keep_pass)
         else:
-            out_lines, comp, sub_meta = compress_generic(lines, exit_code, max_lines, budget_tokens)
+            # Auto-probe connected-app payloads even when invoked via python/node/shell wrapper scripts
+            auto_app = _vaf.detect_app("\n".join(lines), hint="auto") if (mode == "auto" and len(raw_text) > 400) else "generic"
+            if auto_app != "generic":
+                meta["mode"] = auto_app
+                filt_txt, app_meta = _vaf.filter_payload("\n".join(lines), app=auto_app)
+                out_lines, truncated = enforce_limits(filt_txt.splitlines(), max_lines, budget_tokens)
+                comp = True if (truncated or app_meta.get("savings_pct", 0.0) > 5.0) else False
+                sub_meta = app_meta
+            else:
+                out_lines, comp, sub_meta = compress_generic(lines, exit_code, max_lines, budget_tokens)
 
     meta.update(sub_meta)
     if folded_frames:
@@ -1274,9 +1280,29 @@ def _kill_tree(proc: "subprocess.Popen[bytes]") -> None:
             pass
 
 
+_WRAPPED_TEST_PROBE_RE = re.compile(
+    r"(?:^\s*tests?/[^\s]+::test_\w+\s+(?:PASSED|FAILED)|^test_\w+\s+\([^)]+\)\s+\.\.\.\s+(?:ok|FAIL|ERROR)|"
+    r"^test result:\s+(?:ok|FAILED)\.|^===\s+RUN\s+Test\w+|^\s*Test Suites:\s+\d+)",
+    re.MULTILINE,
+)
+_PS_SELECT_STAGE_RE = re.compile(
+    r"\|\s*Select(?:-Object)?\s+-(?:Last|First)\s+\d+\s*$",
+    re.IGNORECASE,
+)
 _TAIL_HEAD_STAGE_RE = re.compile(
     r"\|\s*(?:tail|head)(?:\s+(?:-[nc]\s+\+?\d+|--lines=\+?\d+|--bytes=\+?\d+|-\d+))*\s*$"
 )
+
+
+def _normalize_win_pipeline(cmd: str) -> str:
+    """Strip redundant trailing `| Select-Object -Last/-First N` stages on Windows."""
+    if "|" not in cmd:
+        return cmd
+    after_last_pipe = cmd.rsplit("|", 1)[-1]
+    if any(tok in after_last_pipe for tok in (";", "&", "\n", "`")):
+        return cmd
+    stripped = _PS_SELECT_STAGE_RE.sub("", cmd).rstrip()
+    return stripped if stripped else cmd
 
 
 def _normalize_posix_pipeline(cmd: str) -> str:
@@ -1333,6 +1359,8 @@ def run_command_capture(
                 if bash_bin:
                     popen_kw["executable"] = bash_bin
                     shell_cmd = "set -o pipefail; " + shell_cmd
+            elif os.name == "nt" and "|" in shell_cmd:
+                shell_cmd = _normalize_win_pipeline(shell_cmd)
             proc = subprocess.Popen(shell_cmd, shell=True, **popen_kw)
         else:
             argv = _resolve_windows_exe(list(cmd))

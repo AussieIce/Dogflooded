@@ -864,6 +864,48 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
             self.assertEqual(resolved_skill, bundled_skill)
             self.assertEqual(resolved_hooks, bundled_hooks)
 
+    def test_ml_tqdm_and_orm_query_filters_keep_errors_and_nan(self) -> None:
+        import vibe_app_filter
+        ml_log = "\n".join(
+            ["Epoch 1/3"]
+            + [f" {i}%|████      | {i}/100 [00:05<00:05, 18.2it/s, loss=0.412]" for i in range(1, 95, 5)]
+            + [" 96%|█████████ | 96/100 [00:09<00:01, 18.0it/s, loss=nan]", "100%|██████████| 100/100 [00:10<00:00, val_loss=0.198]"]
+        )
+        out_ml, meta_ml = vibe_app_filter.filter_payload(ml_log, app="auto")
+        self.assertEqual(meta_ml["app"], "ml")
+        self.assertIn("loss=nan", out_ml)
+        self.assertIn("val_loss=0.198", out_ml)
+        self.assertGreater(meta_ml["savings_pct"], 50.0)
+
+        orm_log = "\n".join(
+            [f'prisma:query SELECT "User"."id" FROM "User" WHERE "User"."id" = {i}' for i in range(30)]
+            + ["Error: P2002 Unique constraint failed on the fields: (`email`)"]
+        )
+        out_orm, meta_orm = vibe_app_filter.filter_payload(orm_log, app="auto")
+        self.assertEqual(meta_orm["app"], "orm")
+        self.assertIn("P2002 Unique constraint failed", out_orm)
+        self.assertGreater(meta_orm["savings_pct"], 60.0)
+
+    def test_windows_pipeline_select_object_normalizer(self) -> None:
+        self.assertEqual(
+            vibe_run._normalize_win_pipeline("pytest -q | Select-Object -Last 10"),
+            "pytest -q",
+        )
+        self.assertEqual(
+            vibe_run._normalize_win_pipeline("cargo test | select -First 5"),
+            "cargo test",
+        )
+
+    def test_wrapped_test_runner_output_routes_to_test_compressor(self) -> None:
+        raw = "\n".join(
+            [f"tests/test_api.py::test_case_{i} PASSED [ {i}%]" for i in range(1, 60)]
+            + ["tests/test_api.py::test_case_60 FAILED [100%]", "AssertionError: expected 200 got 500"]
+        )
+        comp, did_comp, meta = vibe_run.compress_output(raw, mode="auto", cmd_str="python scripts/run_ci_checks.py", exit_code=1)
+        self.assertEqual(meta["mode"], "test")
+        self.assertTrue(did_comp)
+        self.assertIn("AssertionError: expected 200 got 500", comp)
+
     def test_ts_ast_parsing_extracts_symbols(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -1697,7 +1739,7 @@ class TestRunProbeSliceAndMCP(unittest.TestCase):
         import vibe_app_filter as vaf
         import vibe_run as vr
 
-        self.assertEqual(len([a for a in vaf.SUPPORTED_APPS if a != "generic"]), 18)
+        self.assertEqual(len([a for a in vaf.SUPPORTED_APPS if a != "generic"]), 20)
 
         fixtures = {
             "xcode": "\n".join([f"CompileSwift normal arm64 File{i}.swift" for i in range(40)] + ["File12.swift:9: error: cannot find 'foo'", "** BUILD FAILED **"]),
